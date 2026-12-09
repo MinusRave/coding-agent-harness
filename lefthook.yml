@@ -1,0 +1,26 @@
+# Local gates (docs/RISK.md). CI runs the same checks and is the gate that counts.
+# Never bypass the hooks: the agent is blocked from doing it, and humans shouldn't either.
+# Output is kept short on purpose: an agent reads every line of it.
+output:
+  - summary
+  - failure
+
+pre-commit:
+  piped: true
+  jobs:
+    - name: secret scan (staged)
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks git --staged --redact --no-banner
+        else
+          echo "gitleaks not installed: secret scan skipped locally (CI still runs it). https://github.com/gitleaks/gitleaks"
+        fi
+    - name: risk tier of the staged change
+      run: node .harness/harness.mjs classify --staged
+
+pre-push:
+  jobs:
+    - name: harness self-tests
+      run: node --test --test-reporter=dot ".harness/test/*.test.mjs"
+    - name: project check
+      run: node .harness/harness.mjs check

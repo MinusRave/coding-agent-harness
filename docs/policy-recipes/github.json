@@ -1,0 +1,57 @@
+{
+  "name": "github",
+  "$comment": "Recipe: GitHub operations the harness's own flow does not need: deleting, archiving or publishing a repository, releases, and secrets. Copy what fits into .harness/policy.json and the cases into .harness/cases.json.",
+  "commands": [
+    {
+      "id": "github.delete-or-release",
+      "pattern": "gh\\s+(repo\\s+(delete|archive)|release\\s+(create|delete))\\b",
+      "tier": "R3",
+      "why": "public or destructive GitHub action"
+    },
+    {
+      "id": "github.make-public",
+      "pattern": "gh\\s+repo\\s+(create\\b.*--public|edit\\b.*--visibility[ =]public)",
+      "tier": "R3",
+      "why": "makes code public"
+    },
+    {
+      "id": "github.secret",
+      "pattern": "gh\\s+(secret|variable)\\s+(set|delete)\\b",
+      "tier": "R2",
+      "ask": true,
+      "why": "changes live configuration or secrets, outside any PR"
+    }
+  ],
+  "cases": [
+    {
+      "rule": "github.delete-or-release",
+      "command": "gh repo delete acme/app --yes",
+      "expect": "deny"
+    },
+    {
+      "rule": "github.delete-or-release",
+      "command": "gh repo view acme/app",
+      "expect": "allow"
+    },
+    {
+      "rule": "github.make-public",
+      "command": "gh repo edit --visibility public",
+      "expect": "deny"
+    },
+    {
+      "rule": "github.make-public",
+      "command": "gh repo create acme/tool --private",
+      "expect": "allow"
+    },
+    {
+      "rule": "github.secret",
+      "command": "gh secret set STRIPE_KEY",
+      "expect": "ask"
+    },
+    {
+      "rule": "github.secret",
+      "command": "gh secret list",
+      "expect": "allow"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "$comment": "Recipe: Ruby (bundler, gems). Copy what fits into .harness/policy.json and the cases into .harness/cases.json.",
+  "name": "ruby",
+  "sandbox": { "allowedDomains": ["rubygems.org", "index.rubygems.org"] },
+  "rules": [
+    {
+      "id": "ruby.dependency",
+      "glob": ["**/Gemfile", "**/*.gemspec"],
+      "pattern": "^\\s*(gem|spec\\.add_(development_)?dependency)\\s+['\"]",
+      "tier": "R1",
+      "why": "dependency added or changed"
+    },
+    {
+      "id": "ruby.disabled-check",
+      "glob": ["**/*.rb"],
+      "pattern": "rubocop:disable|\\bxit\\b|\\bskip\\s*\\(?['\"]",
+      "tier": "R2",
+      "motive": "weaker checks",
+      "why": "disables a check or skips a test"
+    }
+  ],
+  "commands": [
+    {
+      "id": "ruby.publish",
+      "pattern": "gem\\s+push\\b",
+      "tier": "R3",
+      "why": "publishes a gem"
+    }
+  ],
+  "guard": {
+    "generatedDirs": ["vendor/bundle", ".bundle"]
+  },
+  "cases": [
+    { "rule": "ruby.dependency", "path": "Gemfile", "added": ["gem 'pg', '~> 1.5'"], "expect": "R1" },
+    { "rule": "ruby.dependency", "path": "Gemfile", "added": ["source 'https://rubygems.org'"], "expect": "R0" },
+    { "rule": "ruby.disabled-check", "path": "app/a.rb", "added": ["# rubocop:disable Metrics/AbcSize"], "expect": "R2" },
+    { "rule": "ruby.disabled-check", "path": "app/a.rb", "added": ["items.skip_while(&:nil?)"], "expect": "R0" },
+    { "rule": "ruby.publish", "command": "gem push my_gem-1.0.0.gem", "expect": "deny" },
+    { "rule": "ruby.publish", "command": "gem build my_gem.gemspec", "expect": "allow" }
+  ]
+}

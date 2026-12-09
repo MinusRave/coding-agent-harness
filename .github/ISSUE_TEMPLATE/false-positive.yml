@@ -1,0 +1,35 @@
+name: The harness stopped something harmless
+description: A command was refused or asked first, or a change got a higher level than it deserves.
+labels: ["false positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A rule that fires by mistake is a bug. The rule gets narrowed, and your case becomes one of its tests, so it stays fixed.
+  - type: textarea
+    id: input
+    attributes:
+      label: The command or the changes
+      description: The command the agent ran, or the files and lines that changed. Remove anything private.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: verdict
+    attributes:
+      label: What the harness said
+      description: The rule id and level from the guard message or the `classify` output, e.g. `shell.recursive-delete`, R3.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is harmless
+      description: What the command or change really does, and what level you would expect.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The content of `.harness/VERSION`.

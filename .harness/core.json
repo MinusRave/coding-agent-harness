@@ -1,0 +1,248 @@
+{
+  "$comment": "coding-agent-harness's stack-neutral core. Do not edit it in a project: an update replaces this file whole. Your settings, your own rules and the core rules you disable (with a reason) go in .harness/policy.json; rules for your stack come from docs/policy-recipes/. The core holds only what is the same in every project: git history, secrets, and the harness's own files and merge flow. Rules match the START of each command segment; `segment` requires a program at the start and searches `pattern` anywhere in it; `unless` skips a match; {generatedDirs} stands for guard.generatedDirs.",
+  "version": 2,
+  "protected": [
+    "core.harness",
+    "core.agent-instructions",
+    "core.secret",
+    "core.secret-file",
+    "core.env-value",
+    "core.force-push",
+    "core.hook-bypass",
+    "core.hooks-path"
+  ],
+  "defaultTier": "R0",
+  "stages": {
+    "$comment": "The project sets \"stage\" in policy.json. pre-live: no real users, money, data or outside consumers yet; R2 changes meet R1's requirements and the agent merges them on green CI, except R2 from a protected rule (the harness, secrets). post-live (and no stage): nothing is relaxed. R3 is never relaxed.",
+    "pre-live": {
+      "relax": {
+        "R2": "R1"
+      }
+    },
+    "post-live": {
+      "relax": {}
+    }
+  },
+  "tiers": {
+    "R0": {
+      "name": "Reversible now",
+      "requires": [
+        "ci"
+      ],
+      "who": "agent alone"
+    },
+    "R1": {
+      "name": "Reversible at a cost",
+      "requires": [
+        "ci"
+      ],
+      "who": "agent alone, saying what undoing it would cost"
+    },
+    "R2": {
+      "name": "Hard to reverse",
+      "requires": [
+        "ci",
+        "rollback-plan",
+        "human-merge"
+      ],
+      "who": "human decides (by merging), agent implements"
+    },
+    "R3": {
+      "name": "Irreversible",
+      "requires": [
+        "ci",
+        "rollback-plan",
+        "human-merge",
+        "runbook",
+        "human-executes"
+      ],
+      "who": "agent prepares, human executes"
+    }
+  },
+  "guard": {
+    "r2": "allow",
+    "noisyAfter": 10,
+    "heredocPrograms": [],
+    "generatedDirs": [
+      "dist",
+      "build",
+      "out",
+      "coverage",
+      "tmp",
+      ".cache"
+    ]
+  },
+  "sandbox": {
+    "$comment": "Claude Code's sandbox, written into .claude/settings.json by `harness.mjs sandbox --write`. The project sets the mode (off | soft | strict) and adds its own domains in policy.json; these GitHub domains are for git and gh.",
+    "mode": "soft",
+    "allowedDomains": [
+      "github.com",
+      "*.github.com",
+      "*.githubusercontent.com"
+    ]
+  },
+  "instructionChecks": {
+    "$comment": "Sentences in the agent docs that contradict this configuration, checked by the self-tests. r2Asks: a doc saying R2 commands ask (checked while guard.r2 is allow). guardMakesAsk: a doc saying the guard makes the agent ask before merging (checked while the merge rule does not ask). English here; a project adds patterns in its own language in policy.json. Each pattern needs `fires` and `innocent` examples.",
+    "r2Asks": [
+      {
+        "pattern": "\\bask(s|ed)?\\s+(before|on|for)\\s+(every\\s+)?R2\\b|\\bR2\\s+(is\\s+|are\\s+)?ask(s|ed)\\b",
+        "unless": "guard\\.r2",
+        "fires": [
+          "Ask before R2 commands.",
+          "| Command guard | `PreToolUse` hook: **R3 denied, R2 asks you** |"
+        ],
+        "innocent": [
+          "- **Asking on every R2:** set `guard.r2: \"ask\"`.",
+          "asks you only for rules marked `ask`"
+        ]
+      }
+    ],
+    "guardMakesAsk": [
+      {
+        "pattern": "guard\\s+(makes|turns)[^.]*\\b(ask|question)\\b",
+        "fires": [
+          "the agent merges only after asking and getting a yes (the command guard makes it ask)."
+        ],
+        "innocent": [
+          "The guard denies R3 commands; the agent asks the human in conversation before merging."
+        ]
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": "core.harness",
+      "glob": [
+        ".harness/**",
+        ".claude/settings.json",
+        ".claude/hooks/**",
+        ".codex/**",
+        ".github/workflows/**",
+        "lefthook.yml"
+      ],
+      "tier": "R2",
+      "motive": "the harness and the agents' instructions",
+      "why": "changes the harness or its enforcement",
+      "unless": "^\\s*(-\\s+)?uses:\\s*[\\w./-]+@[\\w.-]+\\s*$"
+    },
+    {
+      "id": "core.agent-instructions",
+      "glob": [
+        "**/AGENTS.md",
+        "**/CLAUDE.md",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".agents/**"
+      ],
+      "pattern": "\\S",
+      "lines": "removed",
+      "tier": "R2",
+      "motive": "the harness and the agents' instructions",
+      "why": "removes or rewrites an instruction the agents follow (adding one is free; taking one away loosens the harness)"
+    },
+    {
+      "id": "core.action-bump",
+      "glob": [
+        ".github/workflows/**"
+      ],
+      "onlyIf": "^\\s*(-\\s+)?uses:\\s*[\\w./-]+@[\\w.-]+\\s*$",
+      "tier": "R1",
+      "why": "GitHub Action version bump (dependency update)"
+    },
+    {
+      "id": "core.secret",
+      "glob": [
+        "**/*"
+      ],
+      "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----|\\bsk_live_[0-9A-Za-z]{10,}|\\bAKIA[0-9A-Z]{16}\\b|\\bgh[pousr]_[0-9A-Za-z]{30,}|\\bxox[abp]-[0-9A-Za-z-]{10,}",
+      "tier": "R3",
+      "motive": "secrets",
+      "why": "possible secret: once pushed it must be considered leaked"
+    },
+    {
+      "id": "core.secret-file",
+      "glob": [
+        "**/.env",
+        "**/*.pem",
+        "**/*.key"
+      ],
+      "tier": "R3",
+      "motive": "secrets",
+      "why": "secret file in the diff"
+    },
+    {
+      "id": "core.env-value",
+      "glob": [
+        "**/.env.*"
+      ],
+      "unless": "^\\s*(#.*)?$|^\\s*[A-Za-z_][A-Za-z0-9_]*=\\s*$",
+      "tier": "R3",
+      "motive": "secrets",
+      "why": "a value in an env file (e.g. .env.example): real keys belong in .env, which git ignores"
+    },
+    {
+      "id": "core.decision",
+      "glob": [
+        "docs/decisions/**"
+      ],
+      "tier": "R2",
+      "motive": null,
+      "why": "decision record: a choice that is expensive to reverse"
+    }
+  ],
+  "commands": [
+    {
+      "id": "core.force-push",
+      "pattern": "git\\s+push\\b.*(--force\\b|--force-with-lease\\b|\\s-f\\b|\\s\\+\\S|--mirror\\b)",
+      "tier": "R3",
+      "why": "force push rewrites shared history"
+    },
+    {
+      "id": "core.delete-default-branch",
+      "pattern": "git\\s+push\\b.*(\\s:(refs/heads/)?(main|master)(?=\\s|$)|(--delete|\\s-d)\\b.*\\s(refs/heads/)?(main|master)(?=\\s|$))",
+      "tier": "R3",
+      "why": "deletes the remote default branch"
+    },
+    {
+      "id": "core.hooks-path",
+      "pattern": "git\\s+(-c\\s*core\\.hooksPath\\b|config\\b.*\\bcore\\.hooksPath\\s+[^-\\s])",
+      "flags": "i",
+      "tier": "R2",
+      "ask": true,
+      "why": "changes where git hooks run from: pointed elsewhere, the hooks are bypassed"
+    },
+    {
+      "id": "core.hook-bypass",
+      "pattern": "git\\s+(?:(?:commit|push|merge|rebase|am|cherry-pick)\\b.*--no-verify\\b|commit\\b.*\\s-[a-zA-Z]*n[a-zA-Z]*(?=\\s|$))",
+      "tier": "R3",
+      "why": "bypasses the git hooks"
+    },
+    {
+      "id": "core.destroy-history",
+      "pattern": "git\\s+(filter-branch|filter-repo|branch\\s+-D\\s+(main|master)\\b)",
+      "tier": "R3",
+      "why": "rewrites history or deletes the default branch"
+    },
+    {
+      "id": "core.gh-merge",
+      "pattern": "gh\\s+pr\\s+merge\\b",
+      "tier": "R2",
+      "why": "merging is the person's approval: merge an R2 pull request only with their yes (docs/RISK.md, When to stop and ask)"
+    },
+    {
+      "id": "core.merge-unchecked",
+      "pattern": "gh\\s+pr\\s+merge\\b",
+      "unless": "\\s--match-head-commit[\\s=][0-9a-f]{7,40}\\b|\\s--(auto|disable-auto)\\b",
+      "tier": "R2",
+      "ask": true,
+      "why": "a merge not pinned to the commit CI checked: run `node .harness/harness.mjs wait-ci <pr> --sha <commit>` and use the merge command it prints"
+    },
+    {
+      "id": "core.push-default-branch",
+      "pattern": "git\\s+push\\b.*\\s([\\w./-]*:)?(refs/heads/)?(main|master)(?=\\s|$)",
+      "tier": "R2",
+      "ask": true,
+      "why": "pushes to the default branch, around the PR that would have gated it"
+    }
+  ]
+}

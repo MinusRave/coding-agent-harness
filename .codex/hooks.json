@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/.harness/harness.mjs\" guard --agent codex",
+            "timeout": 10,
+            "statusMessage": "coding-agent-harness: checking the command's risk tier"
+          }
+        ]
+      }
+    ]
+  }
+}

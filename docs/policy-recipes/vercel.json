@@ -1,0 +1,48 @@
+{
+  "$comment": "Recipe: Vercel. Copy what fits into .harness/policy.json and the cases into .harness/cases.json.",
+  "name": "vercel",
+  "rules": [
+    {
+      "id": "vercel.config",
+      "glob": ["**/vercel.json", "**/vercel.ts"],
+      "tier": "R2",
+      "motive": "infrastructure",
+      "why": "infrastructure: routing, functions and crons in production"
+    }
+  ],
+  "commands": [
+    {
+      "id": "vercel.destroy",
+      "pattern": "vercel\\s+(remove|rm|project\\s+(rm|remove)|domains\\s+(rm|remove)|dns\\s+(rm|remove))\\b",
+      "tier": "R3",
+      "why": "deletes live deployments, projects or domains"
+    },
+    {
+      "id": "vercel.deploy-prod",
+      "pattern": "vercel\\b.*(--prod\\b|\\bpromote\\b|\\brollback\\b)|vercel\\s+deploy\\b.*--target[ =]production",
+      "tier": "R2",
+      "ask": true,
+      "why": "changes what production serves, outside any PR"
+    },
+    {
+      "id": "vercel.env",
+      "pattern": "vercel\\s+env\\s+(add|rm|remove|update)\\b",
+      "tier": "R2",
+      "ask": true,
+      "why": "changes live configuration or secrets, outside any PR"
+    }
+  ],
+  "guard": {
+    "generatedDirs": [".vercel/output"]
+  },
+  "cases": [
+    { "rule": "vercel.config", "path": "vercel.json", "added": ["  \"crons\": []"], "expect": "R2" },
+    { "rule": "vercel.config", "path": "docs/vercel.md", "added": ["notes"], "expect": "R0" },
+    { "rule": "vercel.destroy", "command": "vercel remove my-app --yes", "expect": "deny" },
+    { "rule": "vercel.destroy", "command": "vercel ls", "expect": "allow" },
+    { "rule": "vercel.deploy-prod", "command": "vercel --prod", "expect": "ask" },
+    { "rule": "vercel.deploy-prod", "command": "vercel deploy", "expect": "allow" },
+    { "rule": "vercel.env", "command": "vercel env add API_KEY production", "expect": "ask" },
+    { "rule": "vercel.env", "command": "vercel env ls", "expect": "allow" }
+  ]
+}

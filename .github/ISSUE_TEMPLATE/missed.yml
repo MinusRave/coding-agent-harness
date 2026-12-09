@@ -1,0 +1,35 @@
+name: The harness let something through
+description: A change or command that was hard or impossible to undo passed with a level that was too low.
+labels: ["missed"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **If it is a way to get around the guard on purpose**, one someone could exploit, do not open a public issue: use the private report described in SECURITY.md.
+
+        For a plain miss, such as a destructive command on a platform no rule covers yet, this form is right.
+  - type: textarea
+    id: input
+    attributes:
+      label: The command or the changes
+      description: Remove anything private.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: damage
+    attributes:
+      label: What it could have cost
+      description: What would have been lost or hard to undo, and the level you would expect (R2 hard to undo, R3 cannot be undone).
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Tools and services
+      description: e.g. Postgres on Railway, Terraform on AWS. Rules for a service usually belong in a recipe in docs/policy-recipes/.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The content of `.harness/VERSION`.

@@ -1,0 +1,8 @@
+# Project config for Codex CLI. Codex loads it only when you trust the project (it asks the first time).
+# Safety comes from the sandbox and approvals here, the command guard hook, git hooks and CI (docs/AGENT_RUNTIMES.md).
+
+sandbox_mode = "workspace-write"   # edits only inside the project; .git and .codex stay read-only
+approval_policy = "on-request"     # Codex asks before leaving the sandbox (network, files outside the project)
+
+[sandbox_workspace_write]
+network_access = false             # pushes, gh and package installs go through an approval prompt

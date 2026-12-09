@@ -1,0 +1,4 @@
+{
+  "$comment": "Cases that prove this project's own rules (.harness/policy.json). Each rule needs at least one case where it fires and one innocent case where it stays quiet. A command case: {\"rule\", \"command\", \"expect\"} with expect a tier or deny | ask | allow. A file case: {\"rule\", \"path\", \"added\", \"removed\", \"deleted\", \"expect\"} with expect a tier. `node .harness/harness.mjs check` runs them.",
+  "cases": []
+}

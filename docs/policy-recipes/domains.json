@@ -1,0 +1,179 @@
+{
+  "name": "domains",
+  "$comment": "Recipe: example rules for the parts of a product where a mistake reaches people: money, access, public contracts, infrastructure. The folder names are guesses: during setup, point the globs at where this project really keeps that code, and keep only what applies. The hints point at code that looks like it moves money or changes access in a file no rule watches; they never change the tier.",
+  "rules": [
+    {
+      "id": "domain.money",
+      "glob": [
+        "**/billing/**",
+        "**/payments/**",
+        "**/ledger/**",
+        "**/pricing/**"
+      ],
+      "tier": "R2",
+      "motive": "money",
+      "why": "money: errors reach customers' bills"
+    },
+    {
+      "id": "domain.auth",
+      "glob": [
+        "**/auth/**"
+      ],
+      "tier": "R2",
+      "motive": "who can access what",
+      "why": "authentication or access control"
+    },
+    {
+      "id": "domain.public-contract",
+      "glob": [
+        "**/openapi*",
+        "**/api/v[0-9]*/**",
+        "**/mcp/**"
+      ],
+      "tier": "R2",
+      "motive": "a public contract",
+      "why": "public contract: clients may depend on it"
+    },
+    {
+      "id": "domain.infra",
+      "glob": [
+        "infra/**"
+      ],
+      "tier": "R2",
+      "motive": "infrastructure",
+      "why": "infrastructure"
+    }
+  ],
+  "hints": [
+    {
+      "id": "domain.hint-money",
+      "glob": [
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.mjs",
+        "**/*.cjs",
+        "**/*.py",
+        "**/*.go",
+        "**/*.rb",
+        "**/*.rs",
+        "**/*.java",
+        "**/*.kt",
+        "**/*.cs",
+        "**/*.php",
+        "**/*.ex",
+        "**/*.sql"
+      ],
+      "exclude": [
+        "**/*.test.*",
+        "**/*_test.*",
+        "**/test/**",
+        "**/tests/**",
+        "**/__tests__/**",
+        "**/spec/**"
+      ],
+      "pattern": "\\b(charge|refund|payout|withdraw|deposit|debit|credit|invoice|transfer)[A-Za-z_]*\\s*\\(|\\b(balance|credits|amount_cents|amountCents)\\s*(\\+|-)?=[^=]",
+      "flags": "i",
+      "why": "may move money, and no rule rated it R2"
+    },
+    {
+      "id": "domain.hint-access",
+      "glob": [
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.mjs",
+        "**/*.cjs",
+        "**/*.py",
+        "**/*.go",
+        "**/*.rb",
+        "**/*.rs",
+        "**/*.java",
+        "**/*.kt",
+        "**/*.cs",
+        "**/*.php",
+        "**/*.ex",
+        "**/*.sql"
+      ],
+      "exclude": [
+        "**/*.test.*",
+        "**/*_test.*",
+        "**/test/**",
+        "**/tests/**",
+        "**/__tests__/**",
+        "**/spec/**"
+      ],
+      "pattern": "\\b(grant|revoke|authorize|setRole|set_role|isAdmin|is_admin|hasPermission|has_permission)[A-Za-z_]*\\s*(\\(|=[^=])|\\bGRANT\\s+\\w+\\s+ON\\b",
+      "flags": "i",
+      "why": "may change who can access what, and no rule rated it R2"
+    }
+  ],
+  "cases": [
+    {
+      "rule": "domain.money",
+      "path": "src/billing/invoice.ts",
+      "added": [
+        "export const total = 1;"
+      ],
+      "expect": "R2"
+    },
+    {
+      "rule": "domain.money",
+      "path": "src/reports/summary.ts",
+      "added": [
+        "export const total = 1;"
+      ],
+      "expect": "R0"
+    },
+    {
+      "rule": "domain.auth",
+      "path": "src/auth/session.ts",
+      "added": [
+        "export const ttl = 60;"
+      ],
+      "expect": "R2"
+    },
+    {
+      "rule": "domain.auth",
+      "path": "docs/authoring.md",
+      "added": [
+        "How to write docs."
+      ],
+      "expect": "R0"
+    },
+    {
+      "rule": "domain.public-contract",
+      "path": "api/v1/users.ts",
+      "added": [
+        "export const route = '/users';"
+      ],
+      "expect": "R2"
+    },
+    {
+      "rule": "domain.public-contract",
+      "path": "src/apiClient.ts",
+      "added": [
+        "export const base = '/x';"
+      ],
+      "expect": "R0"
+    },
+    {
+      "rule": "domain.infra",
+      "path": "infra/network.tf",
+      "added": [
+        "resource \"x\" \"y\" {}"
+      ],
+      "expect": "R2"
+    },
+    {
+      "rule": "domain.infra",
+      "path": "src/infrastructure.md",
+      "added": [
+        "notes"
+      ],
+      "expect": "R0"
+    }
+  ]
+}

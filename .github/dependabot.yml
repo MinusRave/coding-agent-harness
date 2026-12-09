@@ -1,0 +1,7 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+# Add your package ecosystems (npm, pip, gomod...). Dependency updates are R1: they go through CI and review.

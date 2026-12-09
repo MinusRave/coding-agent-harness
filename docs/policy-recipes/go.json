@@ -1,0 +1,43 @@
+{
+  "$comment": "Recipe: Go. Copy what fits into .harness/policy.json and the cases into .harness/cases.json.",
+  "name": "go",
+  "sandbox": { "allowedDomains": ["proxy.golang.org", "sum.golang.org"] },
+  "rules": [
+    {
+      "id": "go.dependency",
+      "glob": ["**/go.mod"],
+      "pattern": "^\\s*(require\\s+)?[\\w.-]+\\.[\\w.-]+/\\S*\\s+v\\d",
+      "tier": "R1",
+      "why": "dependency added or changed"
+    },
+    {
+      "id": "go.quality-config",
+      "glob": ["**/.golangci.yml", "**/.golangci.yaml", "**/.golangci.toml"],
+      "pattern": ".+",
+      "lines": "removed",
+      "tier": "R2",
+      "motive": "weaker checks",
+      "why": "removes or edits a quality rule (loosening a guard needs a human)"
+    },
+    {
+      "id": "go.disabled-check",
+      "glob": ["**/*.go"],
+      "pattern": "//\\s*nolint|t\\.Skip(Now|f)?\\(",
+      "tier": "R2",
+      "motive": "weaker checks",
+      "why": "disables a check or skips a test"
+    }
+  ],
+  "commands": [],
+  "guard": {
+    "generatedDirs": ["bin", "vendor"]
+  },
+  "cases": [
+    { "rule": "go.dependency", "path": "go.mod", "added": ["\tgithub.com/jackc/pgx/v5 v5.6.0"], "expect": "R1" },
+    { "rule": "go.dependency", "path": "go.mod", "added": ["go 1.23"], "expect": "R0" },
+    { "rule": "go.quality-config", "path": ".golangci.yml", "removed": ["    - errcheck"], "expect": "R2" },
+    { "rule": "go.quality-config", "path": ".golangci.yml", "added": ["    - gosec"], "expect": "R0" },
+    { "rule": "go.disabled-check", "path": "internal/a.go", "added": ["x, _ := f() //nolint:errcheck"], "expect": "R2" },
+    { "rule": "go.disabled-check", "path": "internal/a.go", "added": ["t.Run(\"ok\", func(t *testing.T) {})"], "expect": "R0" }
+  ]
+}

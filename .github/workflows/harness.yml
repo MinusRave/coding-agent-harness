@@ -1,0 +1,90 @@
+name: harness
+
+# The gate that counts. Local hooks are a convenience; this runs on every pull request.
+# Known limit: on `pull_request` GitHub runs the workflow file from the PR itself, so a PR could edit this file.
+# The risk job judges every PR with the BASE branch policy and CLI, so such a PR is still rated R2 ("changes the harness")
+# and says so to whoever merges. Branch protection (where your plan has it) closes the rest.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    name: harness self-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test ".harness/test/*.test.mjs"
+
+  risk:
+    name: risk tier
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Classify and enforce (with the base branch policy and the base branch CLI)
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          # The PR must not bring the code that judges it. On the first install the base has no CLI yet: use the PR's.
+          git show "$BASE:.harness/harness.mjs" > "$RUNNER_TEMP/harness.mjs" 2>/dev/null || cp .harness/harness.mjs "$RUNNER_TEMP/harness.mjs"
+          set +e
+          node "$RUNNER_TEMP/harness.mjs" classify --base "$BASE" --format markdown --enforce --pr-body-file "$RUNNER_TEMP/pr-body.md" | tee "$RUNNER_TEMP/tier.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          status="${PIPESTATUS[0]}"
+          # An empty report means the CLI did not run: fail instead of passing silently.
+          grep -q "coding-agent-harness:" "$RUNNER_TEMP/tier.md" || { echo "classify produced no report"; exit 1; }
+          exit "$status"
+      - name: Harness doctor (warnings only)
+        run: |
+          echo "### Harness doctor" >> "$GITHUB_STEP_SUMMARY"
+          node .harness/harness.mjs doctor | sed 's/^/    /' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The gitleaks CLI in a container, pinned: no API permissions or license needed, full history scanned.
+      # Dependabot does not update container tags here: bump it in a harness review.
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
+
+  check:
+    name: project check (clean copy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # Add your toolchain setup here (pnpm, Python, Go...).
+      # The check runs on a copy of the code with no .git and no leftovers from earlier builds, the way a deploy
+      # platform sees it: "works on my machine" problems fail here instead of in production.
+      - name: Copy the repository without .git
+        run: |
+          mkdir "$RUNNER_TEMP/clean"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/clean"
+      - name: Check
+        working-directory: ${{ runner.temp }}/clean
+        run: node .harness/harness.mjs check

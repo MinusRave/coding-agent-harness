@@ -1,0 +1,56 @@
+{
+  "$comment": "Recipe: Railway. Copy what fits into .harness/policy.json and the cases into .harness/cases.json. Add sql-databases.json if you connect to databases from the shell.",
+  "name": "railway",
+  "rules": [
+    {
+      "id": "railway.config",
+      "glob": [".railway/**", "**/railway.json", "**/railway.toml"],
+      "tier": "R2",
+      "motive": "infrastructure",
+      "why": "infrastructure"
+    }
+  ],
+  "commands": [
+    {
+      "id": "railway.destroy",
+      "pattern": "railway\\s+(down|delete|service\\s+delete|config\\s+apply|volume\\s+delete|bucket\\s+delete|environment\\s+delete)\\b",
+      "tier": "R3",
+      "why": "changes or deletes live infrastructure"
+    },
+    {
+      "id": "railway.db-destructive",
+      "segment": "railway\\s+connect\\b",
+      "pattern": "\\b(DROP\\s+(TABLE|DATABASE|SCHEMA|COLUMN)|TRUNCATE|DELETE\\s+FROM|dropDatabase|FLUSHALL)\\b",
+      "flags": "i",
+      "tier": "R3",
+      "why": "deletes data in a live database"
+    },
+    {
+      "id": "railway.deploy",
+      "pattern": "railway\\s+(up|redeploy|deploy)\\b",
+      "tier": "R2",
+      "ask": true,
+      "why": "deploys directly to a live environment, outside any PR"
+    },
+    {
+      "id": "railway.variables",
+      "pattern": "railway\\s+(variables?\\s+(set|delete)|variables\\s+--set)\\b",
+      "tier": "R2",
+      "ask": true,
+      "why": "changes live configuration or secrets, outside any PR"
+    }
+  ],
+  "guard": {},
+  "cases": [
+    { "rule": "railway.config", "path": "railway.toml", "added": ["startCommand = \"node server.js\""], "expect": "R2" },
+    { "rule": "railway.config", "path": "docs/railway-notes.md", "added": ["how we deploy"], "expect": "R0" },
+    { "rule": "railway.destroy", "command": "railway config apply --yes", "expect": "deny" },
+    { "rule": "railway.destroy", "command": "railway status", "expect": "allow" },
+    { "rule": "railway.db-destructive", "command": "railway connect postgres <<< 'DROP TABLE users'", "expect": "deny" },
+    { "rule": "railway.db-destructive", "command": "railway connect postgres", "expect": "allow" },
+    { "rule": "railway.deploy", "command": "railway up --detach", "expect": "ask" },
+    { "rule": "railway.deploy", "command": "railway logs --deployment", "expect": "allow" },
+    { "rule": "railway.variables", "command": "railway variable set API_URL=https://x", "expect": "ask" },
+    { "rule": "railway.variables", "command": "railway variables --json", "expect": "allow" }
+  ]
+}

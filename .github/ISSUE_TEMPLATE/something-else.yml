@@ -1,0 +1,23 @@
+name: Something else
+description: A bug in the command, the install or the docs, or a part of the harness you think should go.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Proposals to remove something are as welcome as proposals to add: a rule that never fires, a skill nobody uses, an instruction a newer model no longer needs. Say what evidence you have.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what you propose
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Output, steps to reproduce, or for a removal how long the part has gone unused.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The content of `.harness/VERSION`.

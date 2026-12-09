@@ -1,0 +1,62 @@
+{
+  "$comment": "This project's policy. It adds to .harness/core.json (coding-agent-harness's stack-neutral rules, replaced by updates); updates never touch this file. Put here: the check command, your stack's rules (start from docs/policy-recipes/), your domain's irreversible operations, and core rules you disable with a reason. Every rule needs an id and cases in .harness/cases.json: one where it fires, one innocent case where it stays quiet. Changing this file is an R2 change.",
+  "version": 2,
+  "$stage": "Set \"stage\" only after asking the human (adopt-harness, the stage question). \"pre-live\": no real users, payments, personal data, public deploy or outside API consumers yet; R2 changes are merged by the agent on green CI, except the harness and secrets. \"post-live\", or no stage: R2 waits for the human. Switch to post-live at the first of those; going back is a loosening and needs the human.",
+  "check": "echo 'Set \"check\" in .harness/policy.json to the command that runs all your checks (format, lint, types, tests, build).' && exit 1",
+  "$specs": "Optional. The code is the spec. If the project also keeps a spec outside the repository (common when several people share it), its link; the agent reads it there and never copies it in.",
+  "specs": "",
+  "$plans": "Used only if the project adds \"plan\" to tiers.R2.requires or tiers.R3.requires: \"pr\" (a \"## Plan\" section in the PR description) or a folder such as \"docs/plans/\". By default plans are the agent's choice.",
+  "plans": "pr",
+  "$process": "false installs only the safety layer (guard, risk tier, CI, hooks): doctor then skips the living docs and findings checks, and the agent skips the process skills.",
+  "process": true,
+  "journal": {
+    "$comment": "The journal is optional: the agent writes entries in docs/journal/ only when enabled is true, in this language.",
+    "enabled": false,
+    "language": "en"
+  },
+  "findings": {
+    "promoteAfter": 2
+  },
+  "editHooks": {
+    "$comment": "Commands run by the PostToolUse hook on each file the agent edits. {file} is replaced with the quoted path. Empty string = skip.",
+    "formatFile": "",
+    "lintFile": ""
+  },
+  "guard": {
+    "$comment": "r2: 'allow' lets the agent work unattended on R2 commands (approval is given in conversation and by merging); 'ask' prompts on every R2 command. Rules with \"ask\": true always ask. R3 is always denied. heredocPrograms, generatedDirs and runners (launchers such as npx, stripped before matching) add to the core's lists.",
+    "r2": "allow",
+    "heredocPrograms": [],
+    "generatedDirs": [],
+    "runners": []
+  },
+  "sandbox": {
+    "$comment": "Optional: Claude Code's sandbox, proposed at setup; the agent and the human decide (docs/AGENT_RUNTIMES.md). mode: soft (the default: writes stay in the project, network only to allowed domains, a command that must leave the sandbox asks) | strict (no way out; Claude Code will not start without the sandbox) | off. allowedDomains add to the core's GitHub domains: your package registries (the recipes list them) and the services your commands call. After a change run `node .harness/harness.mjs sandbox --write`. Adding a domain loosens a guard: R2.",
+    "mode": "soft",
+    "allowedDomains": []
+  },
+  "ci": {
+    "$comment": "The names of the CI checks every PR must pass (as GitHub shows them). `harness.mjs wait-ci` waits until all of them exist and passed, so a workflow that starts late is not missed. The template's workflow has: harness self-tests, risk tier, secret scan, project check (clean copy).",
+    "requiredChecks": [
+      "harness self-tests",
+      "risk tier",
+      "secret scan",
+      "project check (clean copy)"
+    ]
+  },
+  "references": {
+    "$comment": "If the project requires a plan (tiers.*.requires), a missing one is a warning, or a failure with mode \"fail\". paths.decisions: where decision records are linked from, if your tiers require a decision.",
+    "mode": "warn"
+  },
+  "doctor": {
+    "$comment": "Extra project checks for `harness.mjs doctor`, e.g. that database backups exist. Each: {name, command, hint}. Exit code 0 = ok.",
+    "checks": []
+  },
+  "instructionChecks": {
+    "$comment": "Sentences in your agent docs (AGENTS.md, docs/, skills, agents) that would contradict this configuration, checked by the self-tests. The core checks English; if your docs are in another language, add patterns here. r2Asks: a doc saying R2 commands ask. guardMakesAsk: a doc saying the guard makes the agent ask before merging. Each pattern: {pattern, unless?, fires: [a sentence it must catch], innocent: [a close sentence it must not]}; a pattern whose examples do not behave as declared stops the policy from loading.",
+    "r2Asks": [],
+    "guardMakesAsk": []
+  },
+  "disable": [],
+  "rules": [],
+  "commands": []
+}
