@@ -4,7 +4,6 @@
   "stage": "pre-live",
   "check": "node --test --test-reporter=dot \".harness/test/*.test.mjs\"",
   "specs": "README.md",
-  "process": true,
   "findings": {
     "promoteAfter": 1
   },
