@@ -3,7 +3,7 @@
 [![CI](https://github.com/MinusRave/coding-agent-harness/actions/workflows/harness.yml/badge.svg)](https://github.com/MinusRave/coding-agent-harness/actions/workflows/harness.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Stop the coding agent where a mistake can't be undone. Leave it alone everywhere else.**
+> **A risk-based coding agent harness for frontier models.**
 
 Coding agents get better every few months; the rules written to steer them don't. So the harness asks the agent for one thing: plan every request by risk, so what is hard to undo comes small, separate and last. The model, the code, whether to run agents in parallel: the agent decides. The harness checks the result in proportion to what a mistake would cost. Most changes can be undone with a revert and go ahead. The few that can't stop for you.
 
@@ -60,18 +60,18 @@ Later, say "update coding-agent-harness". You need git, Node 20 or later, and a 
 
 🌱 **Before launch**, the agent merges R1 work itself once the checks pass; after the first real user it waits for you: the guard asks you before it merges a pull request that needs you. Changes to the harness itself always wait for you, so an agent can't loosen its own guard.
 
-## ⌨️ The command
+## ⚙️ Under the hood
 
-`node .harness/harness.mjs <command>`
+You don't run anything: you talk to your agent, and the harness works by itself. One Node script, `.harness/harness.mjs`, does the work, called from these places:
 
-| Command | What it does |
-|---|---|
-| 🏷️ `classify` | gives the level of your changes, R0 to R2, and says why |
-| 🛡️ `guard` | checks a shell command before the agent runs it (used by the hook) |
-| ✅ `check` | tests your rules against their examples, then runs your project's checks |
-| 🩺 `doctor` | reports what the harness can't check by itself, and how often it interrupted you |
-| ⏳ `wait-ci` | waits until a pull request's checks have really passed |
-| 🔄 `update` | fetches a new version and replaces only what no project edits |
+| Command | What it does | Who runs it |
+|---|---|---|
+| 🛡️ `guard` | checks a shell command before the agent runs it | Claude Code and Codex, before every command |
+| 🏷️ `classify` | gives the level of the changes, R0 to R2, and says why | GitHub on every pull request; git on every commit; the agent when it plans |
+| ✅ `check` | tests the rules against their examples, then runs your project's checks | git on every push; GitHub on every pull request; the agent before handing work over |
+| 🩺 `doctor` | reports what the harness can't check by itself, and how often it interrupted you | GitHub, in every pull request's summary; the agent in its periodic review |
+| ⏳ `wait-ci` | waits until a pull request's checks have really passed | the agent, before it merges |
+| 🔄 `update` | fetches a new version and replaces only what no project edits | the agent, when you say "update coding-agent-harness" |
 
 ## ⚠️ Limits
 
