@@ -1,6 +1,6 @@
 ---
 name: harness-review
-description: Periodic review of the harness — mistakes that came back, the health of the pull request checks, rules that never fire or fire too often, docs out of date, and what a newer model no longer needs — ending in one pull request that tightens what failed and removes one thing that never fired. Use every few weeks or every so many merged pull requests, after an incident, or when the user asks how the process is working.
+description: Periodic review of the harness — repeated mistakes, check health, rules that never fire or fire too often, stale docs, instructions a newer model no longer needs — ending in one pull request that tightens what failed and removes one thing that never fired. Use every few weeks or so many merged pull requests, after an incident, or when the user asks how the process is working.
 ---
 
 # Harness review
@@ -9,12 +9,12 @@ How the harness improves is in `docs/IMPROVING.md`.
 
 ## Look at
 
-- Findings (`docs/quality/FINDINGS.md`): categories due for a defense, categories that came back after one, and R2 or R3 problems found after merge.
-- The pull request checks (`gh run list`, `gh pr list --state merged`): failures that passed locally, failures that came and went, time until the checks pass.
-- The rules: run `classify` on recently merged pull requests. Which rules never fire, which fire on most pull requests, which tools and services in use have no rule, which recipes changed upstream.
-- Interruptions: `doctor` prints, per rule, how often the guard asked or refused in the last 30 days, and the permission prompts. Each question pulled the person back into the work. A rule at the top is doing its job, or fires by mistake and needs narrowing. A site that keeps coming back may belong in `sandbox.allowedDomains`.
-- The instructions: `AGENTS.md`, the docs and the skills. What a current model does well without being told, what contradicts the settings, what nobody follows, what a person would not understand at first reading. In Claude Code, `/doctor prompt-audit` flags some of this.
-- The docs about the system, against the code.
+- Findings (`docs/quality/FINDINGS.md`): categories due for a defense, categories that came back after one, R1 or R2 problems found after merge.
+- The pull request checks (`gh run list`, `gh pr list --state merged`): failures that passed locally, flaky failures, time until the checks pass.
+- The rules: run `classify` on recently merged pull requests. Which rules never fire, which fire on most pull requests, which tools and services in use have no rule, which recipes changed upstream (`node .harness/harness.mjs update` fetches them into `.git/harness/upstream/docs/policy-recipes/`).
+- Interruptions: `doctor` prints, per rule, how often the guard asked or refused in the last 30 days, and the permission prompts. Each one pulled the person back in. A rule at the top is doing its job, or fires by mistake and needs narrowing. A site that keeps coming back may belong in the sandbox's `network.allowedDomains` in `.claude/settings.json`.
+- The instructions: `AGENTS.md`, the docs and the skills. What a current model does well untold, what contradicts the settings, what nobody follows, what a person would not understand at first reading. In Claude Code, `/doctor prompt-audit` flags some of this.
+- The system docs, against the code.
 - Cost per merged pull request, if telemetry is on (`docs/AGENT_RUNTIMES.md`).
 
 ## Change
@@ -25,4 +25,4 @@ How the harness improves is in `docs/IMPROVING.md`.
 
 ## Deliver
 
-One pull request (`harness/review-YYYY-MM-DD`) with the changes and a short report in plain words: the numbers before and after, and what was left alone on purpose. It is R2: the person approves.
+One pull request (`harness/review-YYYY-MM-DD`) with the changes and a short plain report: the numbers before and after, and what was left alone on purpose. It is R1: the person approves.

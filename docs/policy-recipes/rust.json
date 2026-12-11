@@ -4,17 +4,10 @@
   "sandbox": { "allowedDomains": ["crates.io", "index.crates.io", "static.crates.io"] },
   "rules": [
     {
-      "id": "rust.dependency",
-      "glob": ["**/Cargo.toml"],
-      "pattern": "^\\s*(?!(edition|version|rust-version|name|license|description|readme|repository|homepage|resolver)\\s*=)[\\w-]+\\s*=\\s*(\"[\\^~=<>]*\\d|\\{.*\\b(version|git|path)\\s*=)",
-      "tier": "R1",
-      "why": "dependency added or changed"
-    },
-    {
       "id": "rust.disabled-check",
       "glob": ["**/*.rs"],
       "pattern": "#!?\\[allow\\(|#\\[ignore\\b",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "disables a lint or ignores a test"
     }
@@ -23,7 +16,7 @@
     {
       "id": "rust.publish",
       "pattern": "cargo\\s+publish\\b(?!.*--dry-run)",
-      "tier": "R3",
+      "tier": "R2",
       "why": "publishes a crate"
     }
   ],
@@ -31,9 +24,7 @@
     "generatedDirs": ["target"]
   },
   "cases": [
-    { "rule": "rust.dependency", "path": "Cargo.toml", "added": ["serde = { version = \"1\", features = [\"derive\"] }"], "expect": "R1" },
-    { "rule": "rust.dependency", "path": "Cargo.toml", "added": ["edition = \"2021\""], "expect": "R0" },
-    { "rule": "rust.disabled-check", "path": "src/lib.rs", "added": ["#[allow(dead_code)]"], "expect": "R2" },
+    { "rule": "rust.disabled-check", "path": "src/lib.rs", "added": ["#[allow(dead_code)]"], "expect": "R1" },
     { "rule": "rust.disabled-check", "path": "src/lib.rs", "added": ["#[derive(Debug)]"], "expect": "R0" },
     { "rule": "rust.publish", "command": "cargo publish", "expect": "deny" },
     { "rule": "rust.publish", "command": "cargo publish --dry-run", "expect": "allow" },

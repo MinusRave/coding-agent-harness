@@ -10,7 +10,7 @@ Updated: YYYY-MM-DD.
 
 ## Infrastructure
 
-<!-- Environments, services, databases, storage, and their state. Which settings are still empty. -->
+<!-- Environments, services, databases, storage, their state, and which settings are still empty. -->
 
 ## How to run it
 
@@ -18,4 +18,4 @@ Updated: YYYY-MM-DD.
 
 ## Not yet
 
-<!-- What is decided but not built, in priority order, with the decision it comes from. -->
+<!-- Decided but not built, in priority order, with the decision it comes from. -->

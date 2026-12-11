@@ -5,7 +5,7 @@
     {
       "id": "iac.files",
       "glob": ["**/*.tf", "**/*.tfvars", "**/Pulumi*.yaml", "**/k8s/**", "**/kubernetes/**", "**/charts/**", "**/helm/**", "**/Dockerfile", "**/*.Dockerfile", "**/docker-compose*.yml", "**/compose*.yaml"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "infrastructure",
       "why": "infrastructure"
     }
@@ -14,13 +14,13 @@
     {
       "id": "iac.apply",
       "pattern": "(terraform|tofu|terragrunt)\\s+(apply|destroy|import|state\\s+(rm|mv|push))\\b|pulumi\\s+(up|destroy|refresh|import|state\\s+delete|stack\\s+rm)\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "changes real infrastructure"
     },
     {
       "id": "iac.cluster",
       "pattern": "kubectl\\s+(delete|apply|replace|patch|scale|drain|rollout\\s+(restart|undo))\\b|helm\\s+(upgrade|uninstall|rollback)\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "changes a live cluster",
       "unless": "--dry-run\\b"
     },
@@ -28,21 +28,21 @@
       "id": "iac.helm-install",
       "pattern": "helm\\s+install\\b",
       "unless": "--dry-run\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "installs a new release in a live cluster"
     },
     {
       "id": "iac.container-registry",
       "pattern": "docker\\s+(push|image\\s+push)\\b|docker\\s+(system|volume|image)\\s+prune\\b.*(-a|--all|--volumes)",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "publishes an image or deletes local volumes"
     }
   ],
   "guard": {},
   "cases": [
-    { "rule": "iac.files", "path": "infra/modules/db/main.tf", "added": ["resource \"x\" \"y\" {}"], "expect": "R2" },
+    { "rule": "iac.files", "path": "infra/modules/db/main.tf", "added": ["resource \"x\" \"y\" {}"], "expect": "R1" },
     { "rule": "iac.files", "path": "docs/terraform.md", "added": ["notes"], "expect": "R0" },
     { "rule": "iac.apply", "command": "terraform apply -auto-approve", "expect": "deny" },
     { "rule": "iac.apply", "command": "terraform plan -out plan.bin", "expect": "allow" },

@@ -1,6 +1,6 @@
 # NNNN — Title
 
-YYYY-MM-DD · Status: proposed | accepted | replaced by NNNN · Level: R2 | R3
+YYYY-MM-DD · Status: proposed | accepted | replaced by NNNN · Level: R1 | R2
 
 ## Context
 
@@ -17,7 +17,7 @@ What we chose.
 
 ## Changing our mind later
 
-Can we go back, and what would it cost? What in the design makes going back cheaper?
+Can we go back, at what cost? What in the design makes it cheaper?
 
 ## Assumptions to check
 
@@ -26,4 +26,4 @@ Can we go back, and what would it cost? What in the design makes going back chea
 
 ## Consequences
 
-What changes in the docs about the system (ARCHITECTURE, TECH_STACK), and what becomes easier or harder.
+What changes in ARCHITECTURE and TECH_STACK, and what becomes easier or harder.

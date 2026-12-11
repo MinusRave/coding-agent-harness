@@ -1,17 +1,12 @@
 {
-  "$comment": "coding-agent-harness's own project policy. It adds to .harness/core.json; this project is a zero-dependency Node CLI and documents, so it needs no stack recipe. Changing this file is an R2 change.",
-  "version": 2,
+  "$comment": "coding-agent-harness's own project policy. It adds to .harness/core.json; this project is a zero-dependency Node CLI and documents, so it needs no stack recipe. Changing this file is an R1 change.",
+  "version": 3,
   "stage": "pre-live",
   "check": "node --test --test-reporter=dot \".harness/test/*.test.mjs\"",
   "specs": "README.md",
-  "plans": "pr",
   "process": true,
-  "journal": {
-    "enabled": false,
-    "language": "en"
-  },
   "findings": {
-    "promoteAfter": 2
+    "promoteAfter": 1
   },
   "editHooks": {
     "$comment": "Commands run by the PostToolUse hook on each file the agent edits. {file} is replaced with the quoted path. Empty string = skip.",
@@ -19,20 +14,11 @@
     "lintFile": ""
   },
   "guard": {
-    "$comment": "r2: 'allow' lets the agent work unattended on R2 commands (approval is given in conversation and by merging); 'ask' prompts on every R2 command. Rules with \"ask\": true always ask. R3 is always denied.",
-    "r2": "allow"
-  },
-  "sandbox": {
-    "$comment": "A zero-dependency CLI needs no domain beyond the core's GitHub ones.",
-    "mode": "soft",
-    "allowedDomains": []
+    "$comment": "r1: 'allow' lets the agent work unattended on R1 commands (approval is given in conversation and by merging); 'ask' prompts on every R1 command. Rules with \"ask\": true always ask. R2 is always denied.",
+    "r1": "allow"
   },
   "ci": {
     "requiredChecks": ["harness self-tests", "risk tier", "secret scan", "project check (clean copy)"]
-  },
-  "references": {
-    "$comment": "A missing plan (R2+) in the PR is a warning. mode: warn | fail.",
-    "mode": "warn"
   },
   "doctor": {
     "$comment": "Extra project checks for `harness.mjs doctor`, e.g. that database backups exist. Each: {name, command, hint}. Exit code 0 = ok.",

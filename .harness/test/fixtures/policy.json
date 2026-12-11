@@ -1,15 +1,10 @@
 {
   "$comment": "The fixed project policy the self-tests give their throwaway repositories, so the tests behave the same in coding-agent-harness and in every installed project, whatever rules that project's own .harness/policy.json adds or disables. Upstream file: an update replaces it.",
-  "version": 2,
+  "version": 3,
   "stage": "pre-live",
   "check": "node --test --test-reporter=dot \".harness/test/*.test.mjs\"",
   "specs": "README.md",
-  "plans": "pr",
   "process": true,
-  "journal": {
-    "enabled": false,
-    "language": "en"
-  },
   "findings": {
     "promoteAfter": 2
   },
@@ -18,17 +13,10 @@
     "lintFile": ""
   },
   "guard": {
-    "r2": "allow"
-  },
-  "sandbox": {
-    "mode": "soft",
-    "allowedDomains": []
+    "r1": "allow"
   },
   "ci": {
     "requiredChecks": ["harness self-tests", "risk tier", "secret scan", "project check (clean copy)"]
-  },
-  "references": {
-    "mode": "warn"
   },
   "doctor": {
     "checks": []

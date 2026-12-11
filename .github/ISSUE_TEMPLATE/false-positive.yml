@@ -18,7 +18,7 @@ body:
     id: verdict
     attributes:
       label: What the harness said
-      description: The rule id and level from the guard message or the `classify` output, e.g. `shell.recursive-delete`, R3.
+      description: The rule id and level from the guard message or the `classify` output, e.g. `shell.recursive-delete`, R2.
     validations:
       required: true
   - type: textarea

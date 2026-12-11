@@ -4,18 +4,11 @@
   "sandbox": { "allowedDomains": ["registry.npmjs.org", "registry.yarnpkg.com"] },
   "rules": [
     {
-      "id": "node.dependency",
-      "glob": ["package.json", "**/package.json"],
-      "pattern": "\"(?!(version|packageManager|node|npm|pnpm|yarn)\")[^\"]+\"\\s*:\\s*\"(npm:|workspace:|[\\^~>=<]*[0-9])",
-      "tier": "R1",
-      "why": "dependency added or changed"
-    },
-    {
       "id": "node.quality-config",
       "glob": ["**/eslint.config.*", "**/.eslintrc*", "**/tsconfig*.json", "**/vitest.config.*", "**/jest.config.*", "**/biome.json", "**/.prettierrc*"],
       "pattern": ".+",
       "lines": "removed",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "removes or edits a quality rule (loosening a guard needs a human)"
     },
@@ -23,7 +16,7 @@
       "id": "node.disabled-check",
       "glob": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.vue", "**/*.svelte"],
       "pattern": "eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error|biome-ignore",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "disables a check in code"
     },
@@ -31,7 +24,7 @@
       "id": "node.skipped-test",
       "glob": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
       "pattern": "\\b(it|test|describe|suite)\\.(skip|only|todo)\\(|\\bx(it|describe|test)\\(|\\bf(it|describe)\\(",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "skips or focuses tests"
     },
@@ -39,7 +32,7 @@
       "id": "node.auth-code",
       "glob": ["**/*auth*.ts", "**/*auth*.tsx", "**/*auth*.js", "**/middleware.ts", "**/middleware.js"],
       "exclude": ["**/*author*"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "who can access what",
       "why": "authentication or access control"
     }
@@ -48,20 +41,20 @@
     {
       "id": "node.publish",
       "pattern": "(npm|pnpm|yarn|bun)\\b.*\\s(publish|unpublish)(?=\\s|$)",
-      "tier": "R3",
+      "tier": "R2",
       "why": "publishes a package"
     },
     {
       "id": "node.deprecate",
       "pattern": "(npm|pnpm|yarn)\\b.*\\s(deprecate|dist-tag\\s+(add|rm))(?=\\s|$)",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "changes what users of a published package get"
     },
     {
       "id": "node.deploy-script",
       "pattern": "(p?npm|yarn|bun)\\s+(run\\s+)?deploy\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "deploys directly to a live environment, outside any PR"
     }
@@ -71,15 +64,13 @@
     "runners": ["npx", "bunx", "npm exec", "pnpm exec", "pnpm dlx", "yarn dlx", "yarn exec"]
   },
   "cases": [
-    { "rule": "node.dependency", "path": "package.json", "added": ["    \"zod\": \"^3.23.8\","], "expect": "R1" },
-    { "rule": "node.dependency", "path": "package.json", "added": ["  \"description\": \"my app\","], "expect": "R0" },
-    { "rule": "node.quality-config", "path": "eslint.config.mjs", "removed": ["  \"no-explicit-any\": \"error\","], "expect": "R2" },
+    { "rule": "node.quality-config", "path": "eslint.config.mjs", "removed": ["  \"no-explicit-any\": \"error\","], "expect": "R1" },
     { "rule": "node.quality-config", "path": "eslint.config.mjs", "added": ["  \"no-console\": \"error\","], "expect": "R0" },
-    { "rule": "node.disabled-check", "path": "src/a.ts", "added": ["// @ts-ignore"], "expect": "R2" },
+    { "rule": "node.disabled-check", "path": "src/a.ts", "added": ["// @ts-ignore"], "expect": "R1" },
     { "rule": "node.disabled-check", "path": "docs/plan.md", "added": ["We never use @ts-ignore."], "expect": "R0" },
-    { "rule": "node.skipped-test", "path": "src/a.test.ts", "added": ["it.skip('x', () => {})"], "expect": "R2" },
+    { "rule": "node.skipped-test", "path": "src/a.test.ts", "added": ["it.skip('x', () => {})"], "expect": "R1" },
     { "rule": "node.skipped-test", "path": "src/list.ts", "added": ["const rest = items.skip(2);"], "expect": "R0" },
-    { "rule": "node.auth-code", "path": "src/lib/oauth.ts", "added": ["export const x = 1;"], "expect": "R2" },
+    { "rule": "node.auth-code", "path": "src/lib/oauth.ts", "added": ["export const x = 1;"], "expect": "R1" },
     { "rule": "node.auth-code", "path": "src/lib/author.ts", "added": ["export const x = 1;"], "expect": "R0" },
     { "rule": "node.publish", "command": "pnpm publish --access public", "expect": "deny" },
     { "rule": "node.publish", "command": "npm view zod version", "expect": "allow" },
@@ -91,7 +82,6 @@
     { "rule": "node.publish", "command": "npm unpublish my-pkg@1.0.0", "expect": "deny" },
     { "rule": "node.publish", "command": "pnpm run publish-docs", "expect": "allow" },
     { "rule": "node.deprecate", "command": "npm deprecate my-pkg@1 \"use v2\"", "expect": "ask" },
-    { "rule": "node.deprecate", "command": "npm view my-pkg deprecated", "expect": "allow" },
-    { "rule": "node.dependency", "path": "package.json", "added": ["  \"version\": \"1.2.0\","], "expect": "R0" }
+    { "rule": "node.deprecate", "command": "npm view my-pkg deprecated", "expect": "allow" }
   ]
 }

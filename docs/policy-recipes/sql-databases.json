@@ -3,15 +3,6 @@
   "name": "sql-databases",
   "rules": [
     {
-      "id": "db.migration",
-      "glob": [
-        "**/migrations/**",
-        "**/migrate/**"
-      ],
-      "tier": "R1",
-      "why": "database schema change"
-    },
-    {
       "id": "db.destructive-migration",
       "glob": [
         "**/migrations/**",
@@ -19,7 +10,7 @@
       ],
       "pattern": "\\b(DROP\\s+(TABLE|COLUMN|SCHEMA|DATABASE|INDEX|CONSTRAINT|TYPE)|TRUNCATE(?!\\s+ON\\b)|RENAME\\s+(COLUMN|TO)|ALTER\\s+COLUMN\\s+\\S+\\s+(SET\\s+DATA\\s+)?TYPE|DELETE\\s+FROM)\\b",
       "flags": "i",
-      "tier": "R3",
+      "tier": "R2",
       "motive": "the database",
       "why": "destructive migration: data can be lost (TRUNCATE followed by ON is a trigger event or a grant, not a deletion)"
     },
@@ -31,7 +22,7 @@
       ],
       "pattern": "\\b(DROP\\s+(TRIGGER|FUNCTION|POLICY|RULE)|DISABLE\\s+(ROW\\s+LEVEL\\s+SECURITY|TRIGGER))\\b",
       "flags": "i",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "the database",
       "why": "removes a database-side protection (trigger, function, row-level security): nothing is lost now, but later mistakes are no longer stopped"
     },
@@ -43,7 +34,7 @@
       ],
       "pattern": "\\bSET\\s+NOT\\s+NULL\\b",
       "flags": "i",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "the database",
       "why": "constraint on existing rows: can fail or block writes on deploy"
     },
@@ -53,7 +44,7 @@
         "**/migrations/**"
       ],
       "on": "deleted",
-      "tier": "R3",
+      "tier": "R2",
       "motive": "the database",
       "why": "deleting an applied migration rewrites history"
     }
@@ -64,20 +55,20 @@
       "segment": "(psql|mysql|mariadb|sqlite3|pgcli|mongosh|mongo|duckdb|clickhouse-client|clickhouse|redis-cli|cqlsh)\\b",
       "pattern": "\\b(DROP\\s+(TABLE|DATABASE|SCHEMA|COLUMN|KEYSPACE)|TRUNCATE(?!\\s+ON\\b)|DELETE\\s+FROM|dropDatabase|FLUSHALL|FLUSHDB|deleteMany|\\.drop\\(\\))",
       "flags": "i",
-      "tier": "R3",
+      "tier": "R2",
       "why": "deletes data in a database"
     },
     {
       "id": "db.migrate-deploy",
       "pattern": "((p?npm|yarn|bun)\\s+(run\\s+|exec\\s+)?|npx\\s+|pnpm\\s+(exec|dlx)\\s+|bunx\\s+)?(prisma\\s+(migrate\\s+(deploy|reset)|db\\s+push)|drizzle-kit\\s+push|(bin/)?(rails|rake)\\s+db:(drop|reset|schema:load|purge))\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "applies schema changes to, or resets, the database the environment points at, possibly a live one"
     },
     {
       "id": "db.migrate",
       "pattern": "((p?npm|yarn|bun)\\s+(run\\s+|exec\\s+)?|npx\\s+|pnpm\\s+(exec|dlx)\\s+|bunx\\s+)?(drizzle-kit\\s+migrate|alembic\\s+(upgrade|downgrade)|knex\\s+migrate|sequelize\\s+db:migrate|(python3?\\s+)?manage\\.py\\s+migrate|(bin/)?(rails|rake)\\s+db:(migrate|rollback)|[\\w:-]*\\bmigrat[\\w:-]*)",
-      "tier": "R2",
+      "tier": "R1",
       "why": "applies migrations to a database"
     }
   ],
@@ -98,28 +89,12 @@
   },
   "cases": [
     {
-      "rule": "db.migration",
-      "path": "db/migrations/0002_add_email.sql",
-      "added": [
-        "ALTER TABLE users ADD COLUMN email text;"
-      ],
-      "expect": "R1"
-    },
-    {
-      "rule": "db.migration",
-      "path": "db/schema.md",
-      "added": [
-        "users has an email column"
-      ],
-      "expect": "R0"
-    },
-    {
       "rule": "db.destructive-migration",
       "path": "db/migrations/0003_drop_email.sql",
       "added": [
         "ALTER TABLE users DROP COLUMN email;"
       ],
-      "expect": "R3"
+      "expect": "R2"
     },
     {
       "rule": "db.destructive-migration",
@@ -127,7 +102,7 @@
       "added": [
         "CREATE TRIGGER t AFTER TRUNCATE ON users EXECUTE FUNCTION f();"
       ],
-      "expect": "R1"
+      "expect": "R0"
     },
     {
       "rule": "db.drop-protection",
@@ -135,7 +110,7 @@
       "added": [
         "ALTER TABLE users DISABLE ROW LEVEL SECURITY;"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "db.drop-protection",
@@ -143,7 +118,7 @@
       "added": [
         "ALTER TABLE users ENABLE ROW LEVEL SECURITY;"
       ],
-      "expect": "R1"
+      "expect": "R0"
     },
     {
       "rule": "db.not-null",
@@ -151,7 +126,7 @@
       "added": [
         "ALTER TABLE users ALTER COLUMN email SET NOT NULL;"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "db.not-null",
@@ -159,13 +134,13 @@
       "added": [
         "CREATE TABLE notes (id int NOT NULL);"
       ],
-      "expect": "R1"
+      "expect": "R0"
     },
     {
       "rule": "db.migration-deleted",
       "path": "db/migrations/0001_init.sql",
       "deleted": true,
-      "expect": "R3"
+      "expect": "R2"
     },
     {
       "rule": "db.migration-deleted",
@@ -173,7 +148,7 @@
       "added": [
         "CREATE TABLE tags (id int);"
       ],
-      "expect": "R1"
+      "expect": "R0"
     },
     {
       "rule": "db.destructive-statement",
@@ -228,7 +203,7 @@
     {
       "rule": "db.migrate",
       "command": "pnpm db:migrate",
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "db.migrate",
@@ -248,7 +223,7 @@
     {
       "rule": "db.migrate",
       "command": "python manage.py migrate",
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "db.migrate",

@@ -20,7 +20,7 @@ body:
     id: damage
     attributes:
       label: What it could have cost
-      description: What would have been lost or hard to undo, and the level you would expect (R2 hard to undo, R3 cannot be undone).
+      description: What would have been lost or hard to undo, and the level you would expect (R1 hard to undo, R2 cannot be undone).
     validations:
       required: true
   - type: input

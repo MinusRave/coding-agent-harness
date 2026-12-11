@@ -1,25 +1,24 @@
 #!/usr/bin/env node
 // coding-agent-harness CLI. Zero dependencies, Node >= 20.
 //
-//   classify   score a diff on the reversibility tiers (R0..R3) from .harness/policy.json
-//   guard      Claude Code PreToolUse hook: deny R3 shell commands, ask for `ask` rules; logs each deny/ask locally
+//   classify   score a diff on the reversibility tiers (R0..R2) from .harness/policy.json
+//   guard      Claude Code PreToolUse hook: deny R2 shell commands, ask for `ask` rules; logs each deny/ask locally
 //   observe    Claude Code PermissionRequest hook: counts the prompts the human sees (never decides)
 //   post-edit  Claude Code PostToolUse hook: format and lint the edited file
 //   check      run the project's policy cases (.harness/cases.json), then its full check command
 //   doctor     report what the harness promises but cannot enforce by itself (findings due, placeholders, hooks)
 //   wait-ci    wait until a PR's CI is green (no checks yet = pending, never green); exit 0 only then
-//   sandbox    write policy.sandbox into .claude/settings.json (--write), or check that they match
 //   update     fetch the latest coding-agent-harness, show what changed, replace the CLI, core and tests (--apply)
 //
 // The policy is .harness/core.json (coding-agent-harness's, stack-neutral) plus .harness/policy.json (the project's).
-// See docs/RISK.md, docs/IMPROVING.md and docs/policy-recipes/.
+// See docs/RISK.md and docs/IMPROVING.md; stack rules start from the recipes in coding-agent-harness (docs/policy-recipes/).
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const TIERS = ["R0", "R1", "R2", "R3"];
+export const TIERS = ["R0", "R1", "R2"];
 
 export function maxTier(a, b) {
   return TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b;
@@ -95,78 +94,35 @@ function checkStage(stage) {
   if (stage !== undefined && !STAGES.includes(stage)) throw new Error(`policy.json has stage "${stage}": use "pre-live" or "post-live".`);
 }
 
-// Claude Code's sandbox, generated from policy.sandbox into .claude/settings.json (`harness.mjs sandbox --write`).
-// off: none. soft: writes stay in the project, network only to the allowed domains, and a command that has to leave
-// the sandbox asks. strict: no way out, and Claude Code will not start where the sandbox cannot run.
-export const SANDBOX_MODES = ["off", "soft", "strict"];
-// A host name: labels of letters, digits and inner hyphens, a letter-only last label (so no IP address), and a
-// wildcard only above a registrable name (`*.github.com`, never `*.com` or `*.co.uk`).
-const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
-const HOST = new RegExp(`^(?:${LABEL}\\.)+[a-z]{2,63}$`, "i");
-
-export function domainProblem(d) {
-  if (typeof d !== "string" || !HOST.test(d.replace(/^\*\./, ""))) return 'use a host name such as "pypi.org" or "*.github.com"';
-  if (d.startsWith("*.")) {
-    const labels = d.slice(2).split(".");
-    if (labels.length < 2 || (labels.length === 2 && labels[1].length === 2 && labels[0].length <= 3)) {
-      return "a wildcard this wide lets commands reach anyone's site: name the hosts";
-    }
-  }
-  return null;
+// The scale had four levels up to 0.11 (policy "version" 2): R3 is now R2, R2 is R1, R1 is R0. A version-2 policy is
+// read on the new scale, so a project keeps working, and can still be judged by its last commit, while it renumbers.
+const OLD_SCALE = { R0: "R0", R1: "R0", R2: "R1", R3: "R2" };
+export const toCurrentLevel = (tier) => OLD_SCALE[tier] ?? tier;
+export function toCurrentScale(project) {
+  if (!project || (project.version ?? 3) >= 3) return project;
+  const renumber = (list) => list?.map((r) => (r.tier ? { ...r, tier: toCurrentLevel(r.tier) } : r));
+  const tiers = project.tiers && Object.fromEntries(Object.entries(project.tiers).filter(([t]) => t !== "R1").map(([t, v]) => [toCurrentLevel(t), v]));
+  const { r2, ...guard } = project.guard ?? {};
+  return {
+    ...project,
+    version: 3,
+    ...(project.rules ? { rules: renumber(project.rules) } : {}),
+    ...(project.commands ? { commands: renumber(project.commands) } : {}),
+    ...(tiers ? { tiers } : {}),
+    ...(project.guard ? { guard: r2 === undefined ? guard : { r1: r2, ...guard } } : {}),
+  };
 }
 
-function checkSandbox(sandbox) {
-  if (sandbox === undefined) return sandbox;
-  if (sandbox.mode !== undefined && !SANDBOX_MODES.includes(sandbox.mode)) {
-    throw new Error(`policy.json has sandbox.mode "${sandbox.mode}": use "off", "soft" or "strict".`);
+// A version-3 policy must use the new names: an "R3" there is a mistake, not an old policy.
+function checkLevels(project) {
+  const renumber = "the levels are now R0, R1 and R2: R3 became R2, R2 became R1, R1 became R0 (CHANGELOG.md)";
+  for (const r of [...(project.rules ?? []), ...(project.commands ?? [])]) {
+    if (r.tier !== undefined && !TIERS.includes(r.tier)) throw new Error(`policy.json rule "${r.id ?? r.why}" has tier "${r.tier}": ${renumber}.`);
   }
-  if (sandbox.allowedDomains !== undefined && !Array.isArray(sandbox.allowedDomains)) throw new Error("sandbox.allowedDomains must be a list of host names.");
-  for (const d of sandbox.allowedDomains ?? []) {
-    const problem = domainProblem(d);
-    if (problem) throw new Error(`sandbox.allowedDomains has "${d}": ${problem}.`);
+  for (const t of Object.keys(project.tiers ?? {})) {
+    if (!TIERS.includes(t)) throw new Error(`policy.json sets tiers.${t}: ${renumber}.`);
   }
-  return sandbox;
-}
-
-// Sentences in the agent docs that contradict the configuration: a doc saying R2
-// commands ask, or that the guard makes the agent ask before merging, makes a careful agent ask when it need not.
-// The core ships English patterns; a project adds its own language. Each pattern proves itself: its `fires`
-// examples must match and its `innocent` ones must not, or the policy does not load.
-export const INSTRUCTION_CHECKS = ["r2Asks", "guardMakesAsk"];
-
-const instructionHit = (p, text) => new RegExp(p.pattern, "i").test(text) && !(p.unless && new RegExp(p.unless, "i").test(text));
-
-function checkInstructionChecks(checks) {
-  if (checks === undefined) return checks;
-  if (typeof checks !== "object" || Array.isArray(checks)) throw new Error(`instructionChecks must be an object with the keys ${INSTRUCTION_CHECKS.join(", ")}.`);
-  for (const [name, patterns] of Object.entries(checks)) {
-    if (name === "$comment") continue;
-    if (!INSTRUCTION_CHECKS.includes(name)) throw new Error(`instructionChecks has "${name}": use ${INSTRUCTION_CHECKS.join(" or ")}.`);
-    if (!Array.isArray(patterns)) throw new Error(`instructionChecks.${name} must be a list of patterns.`);
-    for (const p of patterns) {
-      const where = `instructionChecks.${name} pattern "${p?.pattern}"`;
-      if (typeof p?.pattern !== "string" || !p.pattern) throw new Error(`${where}: give the pattern as a non-empty string.`);
-      if (p.unless !== undefined && (typeof p.unless !== "string" || !p.unless)) throw new Error(`${where}: give "unless" as a non-empty string.`);
-      for (const key of ["pattern", "unless"].filter((k) => p[k] !== undefined)) {
-        try {
-          new RegExp(p[key], "i");
-        } catch (e) {
-          throw new Error(`${where}: ${key} is not a valid regular expression (${e.message}).`);
-        }
-      }
-      for (const key of ["fires", "innocent"]) {
-        if (!Array.isArray(p[key]) || !p[key].length) throw new Error(`${where} needs at least one "${key}" example: a pattern comes with a sentence it catches and one it must not.`);
-      }
-      for (const s of p.fires) if (!instructionHit(p, s)) throw new Error(`${where} does not match its "fires" example "${s}".`);
-      for (const s of p.innocent) if (instructionHit(p, s)) throw new Error(`${where} matches its "innocent" example "${s}".`);
-    }
-  }
-  return checks;
-}
-
-// The lines that one instruction check catches, from [{where, text}].
-export function instructionConflicts(lines, patterns = []) {
-  return lines.filter((l) => patterns.some((p) => instructionHit(p, l.text)));
+  if (project.guard && "r2" in project.guard) throw new Error(`policy.json sets guard.r2: rename it guard.r1 (${renumber}).`);
 }
 
 // Whether the project's stage actually relaxes anything: only with a core that defines stages.
@@ -174,9 +130,9 @@ export function stageApplies(policy) {
   return Boolean(policy.stage && Object.keys(policy.stages?.[policy.stage]?.relax ?? {}).length);
 }
 
-// The tier whose requirements a change must meet. Pre-live, R2 meets R1's (the agent merges on green CI), unless an
-// R2 reason comes from a protected rule: the harness and secrets stay R2 in every stage, so an agent can never
-// loosen its own guard and merge that alone. R3 is never relaxed.
+// The tier whose requirements a change must meet. Pre-live, R1 meets R0's (the agent merges on green CI), unless an
+// R1 reason comes from a protected rule: the harness and secrets stay R1 in every stage, so an agent can never
+// loosen its own guard and merge that alone. R2 is never relaxed.
 export function requirementsTier({ tier, reasons }, policy) {
   const relaxTo = policy.stages?.[policy.stage ?? "post-live"]?.relax?.[tier];
   if (!relaxTo) return tier;
@@ -198,11 +154,10 @@ export function effectivePolicy(core, project) {
     disabled.add(d.id);
   }
   const { rules: coreRules = [], commands: coreCommands = [], guard: coreGuard = {}, ...coreSettings } = omit(core, "$comment", "protected");
+  project = toCurrentScale(project);
   const { rules = [], commands = [], guard = {}, ...projectSettings } = project;
   checkStage(projectSettings.stage);
-  checkSandbox(projectSettings.sandbox);
-  checkInstructionChecks(coreSettings.instructionChecks);
-  checkInstructionChecks(projectSettings.instructionChecks);
+  checkLevels(project);
   return {
     ...coreSettings,
     ...projectSettings,
@@ -211,16 +166,6 @@ export function effectivePolicy(core, project) {
     stages: coreSettings.stages,
     // Merged per tier: a project that changes one tier keeps the core's requirements for the others.
     tiers: { ...coreSettings.tiers, ...projectSettings.tiers },
-    // The project picks the mode; its domains add to the core's.
-    sandbox: checkSandbox({
-      ...coreSettings.sandbox,
-      ...projectSettings.sandbox,
-      allowedDomains: mergeLists(coreSettings.sandbox?.allowedDomains, projectSettings.sandbox?.allowedDomains),
-    }),
-    // The project's patterns (its own language) add to the core's English ones.
-    instructionChecks: Object.fromEntries(
-      INSTRUCTION_CHECKS.map((k) => [k, [...(coreSettings.instructionChecks?.[k] ?? []), ...(projectSettings.instructionChecks?.[k] ?? [])]]),
-    ),
     guard: {
       ...coreGuard,
       ...guard,
@@ -239,7 +184,8 @@ export function effectivePolicy(core, project) {
 // cases stay strict, so a core.json turned into a device or a directory fails instead of silently dropping the core.
 function readJson(path, { placeholderIsAbsent = false } = {}) {
   if (!existsSync(path)) return null;
-  if (placeholderIsAbsent && !statSync(path).isFile()) return null;
+  // A sandbox can put a device or an empty file where a settings file is missing: both mean "no file".
+  if (placeholderIsAbsent && (!statSync(path).isFile() || statSync(path).size === 0)) return null;
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
@@ -261,7 +207,7 @@ export function parseUnifiedDiff(text) {
   let inHunk = false;
   for (const line of text.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      const m = line.match(/ b\/(.*)$/);
+      const m = line.match(/ "?b\/(.*?)"?$/);
       current = { path: m ? m[1] : "", added: [], removed: [], deleted: false };
       files.push(current);
       inHunk = false;
@@ -271,6 +217,9 @@ export function parseUnifiedDiff(text) {
     if (line.startsWith("@@")) inHunk = true;
     else if (!inHunk) {
       if (line.startsWith("deleted file mode")) current.deleted = true;
+      // A rename also removes the old path: moving a protected file away is judged there too.
+      const from = line.match(/^rename from "?(.*?)"?$/);
+      if (from) files.push({ path: from[1], added: [], removed: [], deleted: true });
     } else if (line.startsWith("+")) current.added.push(line.slice(1));
     else if (line.startsWith("-")) current.removed.push(line.slice(1));
   }
@@ -284,15 +233,18 @@ export function fileRuleHit(rule, file) {
   if (rule.exclude && matchesGlob(rule.exclude, file.path)) return null;
   if (rule.on === "deleted" && !file.deleted) return null;
   const changed = [...(file.added ?? []), ...(file.removed ?? [])].filter((l) => l.trim() !== "");
+  // `sameBefore`: the text before this separator must be the same on both sides (an action bump keeps its action).
+  const key = (lines) => lines.filter((l) => l.trim() !== "").map((l) => l.split(rule.sameBefore)[0].trim()).sort().join("\n");
+  const same = !rule.sameBefore || key(file.added ?? []) === key(file.removed ?? []);
   // `unless`: the rule does not apply when every changed line matches it (e.g. a pure version bump).
   if (rule.unless) {
     const re = new RegExp(rule.unless, rule.flags ?? "");
-    if (changed.length > 0 && changed.every((l) => re.test(l))) return null;
+    if (same && changed.length > 0 && changed.every((l) => re.test(l))) return null;
   }
   // `onlyIf`: the rule applies only when every changed line matches it.
   if (rule.onlyIf) {
     const re = new RegExp(rule.onlyIf, rule.flags ?? "");
-    if (changed.length === 0 || !changed.every((l) => re.test(l))) return null;
+    if (!same || changed.length === 0 || !changed.every((l) => re.test(l))) return null;
   }
   const base = { tier: rule.tier, path: file.path, why: rule.why, ...(rule.id ? { id: rule.id } : {}), ...("motive" in rule ? { motive: rule.motive } : {}) };
   if (!rule.pattern) return base;
@@ -314,10 +266,10 @@ export function classify(files, policy) {
   return { tier, reasons, stage, requires: requirementsTier({ tier, reasons }, policy), hints: classifierHints(files, reasons, policy) };
 }
 
-// Hints: code that looks like it moves money or changes access, in a file no R2+ rule
+// Hints: code that looks like it moves money or changes access, in a file no R1+ rule
 // covered. They never change the tier: they ask whether a project rule is missing, in the CI summary.
 export function classifierHints(files, reasons, policy) {
-  const covered = new Set(reasons.filter((r) => maxTier(r.tier, "R2") === r.tier).map((r) => r.path));
+  const covered = new Set(reasons.filter((r) => maxTier(r.tier, "R1") === r.tier).map((r) => r.path));
   const hints = [];
   for (const hint of policy.hints ?? []) {
     for (const file of files) {
@@ -331,7 +283,7 @@ export function classifierHints(files, reasons, policy) {
   return hints;
 }
 
-// A PR at R2 or above must explain how to undo it (or why it cannot be undone).
+// A PR at R1 or above must explain how to undo it (or why it cannot be undone).
 export function rollbackSection(body) {
   return prSection(body, "rollback");
 }
@@ -342,8 +294,10 @@ export function prSection(body, title) {
   const start = lines.findIndex((l) => new RegExp(`^#{2,3}\\s+${title}\\b`, "i").test(l));
   if (start === -1) return "";
   const rest = [];
+  let fenced = false;
   for (const l of lines.slice(start + 1)) {
-    if (/^#{1,3}\s/.test(l)) break;
+    if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
+    if (!fenced && /^#{1,3}\s/.test(l)) break;
     rest.push(l);
   }
   return rest
@@ -352,25 +306,23 @@ export function prSection(body, title) {
     .trim();
 }
 
-// What the PR description must contain for its tier. The agent writes it; the human's approval is the merge.
-// The plan is a "## Plan" section of the PR description (`plans: "pr"`, the default) or a link to the folder in
-// `plans`. A missing plan or decision is a warning by default (`references.mode: "warn"`); "fail" makes it a problem.
-// The risks a change carries, in plain words: one per R2 or R3 rule that fired, grouped by the rule's "motive".
+// The risks a change carries, in plain words: one per R1 or R2 rule that fired, grouped by the rule's "motive".
 // A rule with "motive": null (a decision record) goes with whatever it decides and is not counted.
 export function riskMotives(reasons = []) {
   const motives = new Set();
   for (const r of reasons) {
-    if (r.tier !== "R2" && r.tier !== "R3") continue;
+    if (r.tier !== "R1" && r.tier !== "R2") continue;
     if (r.motive === null) continue;
     motives.add(r.motive ?? r.why);
   }
   return [...motives];
 }
 
-export function enforce({ tier, requires = tier, reasons = [] }, { prBody, policy }) {
+// What the PR description must contain for its tier: the problems that stop it. The agent writes it; the human's
+// approval is the merge.
+export function enforce({ tier, requires = tier, reasons = [] }, { prBody, policy, author = "" }) {
   const problems = [];
-  const warnings = [];
-  if (prBody === undefined) return { problems, warnings };
+  if (prBody === undefined) return problems;
   // One risk per pull request, so the human can check it on its own. If two really cannot be separated, the
   // description says why.
   const motives = riskMotives(reasons);
@@ -380,21 +332,22 @@ export function enforce({ tier, requires = tier, reasons = [] }, { prBody, polic
     );
   }
   const required = policy.tiers?.[requires]?.requires ?? [];
+  // Every pull request is reviewed; the agent chooses how, and how deep for the level. The section says it happened.
+  // Dependency bots (guard.reviewExempt) open their own pull requests and write no description.
+  const review = prSection(prBody, "review");
+  const exempt = (policy.guard?.reviewExempt ?? []).includes(author);
+  if (!exempt && required.includes("review") && review.length < 20) {
+    problems.push('Every pull request is reviewed before it merges. The description needs a "## Review" section: who or what reviewed it, what was looked at and what was found.');
+  } else if (!exempt && required.includes("security-review") && !/securit/i.test(review)) {
+    problems.push(`This change is hard to undo (${tier}), so its review also looks at security: who can reach what, what data could leak or be lost. Say what it found in the "## Review" section.`);
+  }
   if (required.includes("rollback-plan") && rollbackSection(prBody).length < 20) {
     problems.push(`This change is hard to undo (${tier}). The description needs a "## Rollback" section that says how to undo it and how long that takes.`);
   }
-  const plans = policy.plans ?? "pr";
-  const paths = { decisions: ["docs/decisions/"], ...(policy.references?.paths ?? {}) };
-  const cites = (list) => [].concat(list).some((p) => prBody.includes(p));
-  const hasPlan = plans === "pr" ? prSection(prBody, "plan").length >= 20 : cites(plans);
-  const missing = [];
-  if (required.includes("plan") && !hasPlan) missing.push(plans === "pr" ? 'a filled "## Plan" section' : `a plan (${[].concat(plans).join(" or ")})`);
-  if (required.includes("decision") && !cites(paths.decisions)) missing.push(`a decision (${paths.decisions.join(" or ")})`);
-  if (missing.length > 0) {
-    const msg = `${tier}: the PR description should link ${missing.join(" and ")}.`;
-    (policy.references?.mode === "fail" ? problems : warnings).push(msg);
+  if (required.includes("runbook") && !/docs\/runbooks\/\S+\.md/.test(prBody)) {
+    problems.push(`This change cannot be undone (${tier}). The description must link the runbook the person follows to run it (docs/runbooks/…), with its checks done.`);
   }
-  return { problems, warnings };
+  return problems;
 }
 
 // ---------- command guard ----------
@@ -572,18 +525,22 @@ export function normalizeSegment(segment, runners = []) {
   let s = segment.trim().replace(/^[({]\s*/, "");
   // A proxy set for this one command reroutes it: keep that visible as a trailing marker once the assignment goes.
   let proxied = false;
+  let hooksOff = false;
   for (;;) {
     const assignment = s.match(ASSIGNMENT);
     if (assignment && /^[A-Za-z_]*proxy=/i.test(assignment[0])) proxied = true;
+    if (assignment && /^(LEFTHOOK|LEFTHOOK_EXCLUDE|HUSKY)=/.test(assignment[0])) hooksOff = true;
     let next = s
       .replace(ASSIGNMENT, "")
+      .replace(/^\\(?=\w)/, "")
+      .replace(/^(["'])([\w.-]+)\1(?=\s|$)/, "$2")
       .replace(/^(then|do|else|elif|if|while|until|!)\s+/, "")
       .replace(/^sudo(\s+(-[ugCDhpRrTt]\s*\S+|--(user|group|chdir|host|prompt)[= ]\S+|-\S+))*\s+/, "")
       .replace(/^(env|time|nohup|command|exec|nice|timeout|stdbuf|nice|ionice|chronic)(\s+-\S+|\s+\d+[smhd]?(?=\s))*\s+/, "")
       .replace(/^(?:\.{0,2}\/)?(?:[\w.-]+\/)+(?=[\w.-]+(?:\s|$))/, "")
       .replace(GIT_GLOBAL_OPTIONS, "git ");
     if (runner) next = next.replace(runner, "");
-    if (next === s) return proxied ? `${s} ${ENV_PROXY_MARKER}` : s;
+    if (next === s) return `${s}${proxied ? ` ${ENV_PROXY_MARKER}` : ""}${hooksOff ? " --harness-env-hooks-off" : ""}`;
     s = next;
   }
 }
@@ -593,7 +550,7 @@ function programOf(segment, runners) {
 }
 
 // All executable segments of a command, recursively expanding nested commands and executable heredoc bodies.
-// A nested command that cannot be parsed adds UNPARSED, which the guard rates R2 and asks about.
+// A nested command that cannot be parsed adds UNPARSED, which the guard rates R1 and asks about.
 export function commandSegments(command, { heredocPrograms = [], runners = [], depth = 0 } = {}) {
   if (depth > 4) return [UNPARSED];
   const opts = { heredocPrograms, runners, depth: depth + 1 };
@@ -656,7 +613,7 @@ export function commandRuleHit(rule, segment, policy) {
 
 const guardOptions = (policy) => ({ heredocPrograms: policy.guard?.heredocPrograms ?? [], runners: policy.guard?.runners ?? [] });
 
-const UNPARSED_VERDICT = { tier: "R2", ask: true, id: "parser.unparsed", why: "contains a nested command ($(…) or backticks) that could not be parsed" };
+const UNPARSED_VERDICT = { tier: "R1", ask: true, id: "parser.unparsed", why: "contains a nested command ($(…) or backticks) that could not be parsed" };
 
 export function guard(command, policy) {
   let verdict = { tier: "R0", why: null };
@@ -677,16 +634,53 @@ export function guard(command, policy) {
   return verdict;
 }
 
-// Should the human be asked before this command runs? R3 is denied elsewhere.
-// guard.r2 "allow" (default) lets the agent work unattended; rules with `ask: true` (direct actions on live
-// systems, which no PR will ever gate) always ask. Codex hooks cannot ask, so there R2 is left to Codex's approvals.
+// The pull request a `gh pr merge` names: { pr, repo } ("" = the current branch's), or null if the command merges none.
+export function mergeTarget(command, policy) {
+  for (const segment of commandSegments(command, guardOptions(policy))) {
+    const m = segment.match(/^gh\s+pr\s+merge\b(.*)$/);
+    if (!m) continue;
+    const words = m[1].trim().split(/\s+/).filter(Boolean);
+    const valued = /^(-[tbFAR]|--(subject|body|body-file|author-email|match-head-commit|repo))$/;
+    let pr = "";
+    let repo = "";
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (/^(-R|--repo)$/.test(w)) repo = words[++i] ?? "";
+      else if (w.startsWith("--repo=")) repo = w.slice(7);
+      else if (valued.test(w)) i++;
+      else if (!w.startsWith("-") && !pr) pr = unquote(w);
+    }
+    return { pr, repo };
+  }
+  return null;
+}
+
+// The verdict for merging a pull request, from its diff (null: the diff could not be read). Null when no person is needed.
+export function mergeGate(diff, policy) {
+  if (diff === null) return { tier: "R1", ask: true, id: "core.merge-gate", why: "the pull request's changes could not be read to judge its level" };
+  const result = classify(parseUnifiedDiff(diff), policy);
+  const needs = policy.tiers?.[result.requires]?.requires ?? [];
+  if (!needs.includes("human-merge")) return null;
+  return { tier: "R1", ask: true, id: "core.merge-gate", why: `the pull request is ${result.tier} and merges only with the person's yes` };
+}
+
+function prDiff({ pr, repo }, root) {
+  const r = spawnSync("gh", ["pr", "diff", ...(pr ? [pr] : []), ...(repo ? ["--repo", repo] : [])], { cwd: root, encoding: "utf8", timeout: 20000 });
+  return r.status === 0 ? r.stdout : null;
+}
+
+// Should the human be asked before this command runs? R2 is denied elsewhere.
+// guard.r1 "allow" (default) lets the agent work unattended; rules with `ask: true` (direct actions on live
+// systems, which no PR will ever gate) always ask. Codex hooks cannot ask, so there R1 is left to Codex's approvals.
 export function shouldAsk(verdict, policy, agent = "claude") {
-  if (verdict.tier !== "R2" || agent === "codex") return false;
-  return Boolean(verdict.ask) || (policy.guard?.r2 ?? "allow") === "ask";
+  if (verdict.tier !== "R1" || agent === "codex") return false;
+  return Boolean(verdict.ask) || (policy.guard?.r1 ?? "allow") === "ask";
 }
 
 export function decision(verdict, policy, agent = "claude") {
-  if (verdict.tier === "R3") return "deny";
+  if (verdict.tier === "R2") return "deny";
+  // Codex cannot ask: what must ask the person is refused there, and the agent hands the person the command.
+  if (agent === "codex" && verdict.tier === "R1" && verdict.ask) return "deny";
   return shouldAsk(verdict, policy, agent) ? "ask" : "allow";
 }
 
@@ -783,31 +777,13 @@ export function promptStats(lines, { days = 30, now = Date.now() } = {}) {
   return { prompts, unsandboxed, oldest };
 }
 
-// The `sandbox` block of .claude/settings.json that policy.sandbox asks for. coding-agent-harness manages `enabled`,
-// `autoAllowBashIfSandboxed`, `failIfUnavailable`, `allowUnsandboxedCommands` and `network.allowedDomains`; other
-// keys (filesystem, excludedCommands…) are kept as the project wrote them.
-// autoAllowBashIfSandboxed is written as false: the sandbox restricts, it never removes a prompt Claude Code would
-// show (its default was true before 2.1.324).
-export const SANDBOX_MANAGED_KEYS = ["enabled", "autoAllowBashIfSandboxed", "failIfUnavailable", "allowUnsandboxedCommands", "network.allowedDomains"];
-export function sandboxSettings(policy, current = {}) {
-  const { mode = "off", allowedDomains = [] } = policy.sandbox ?? {};
-  const rest = omit(current, "failIfUnavailable", "allowUnsandboxedCommands", "autoAllowBashIfSandboxed");
-  if (mode === "off") return { ...rest, enabled: false };
-  const block = { ...rest, enabled: true, autoAllowBashIfSandboxed: false, network: { ...current.network, allowedDomains } };
-  return mode === "strict" ? { ...block, failIfUnavailable: true, allowUnsandboxedCommands: false } : block;
+// The mode of Claude Code's sandbox, from the `sandbox` block of .claude/settings.json. off: none. soft: commands
+// write only in the project and reach only the allowed domains, and one that has to leave the sandbox asks.
+// strict: no way out (allowUnsandboxedCommands false), and Claude Code will not start without it (failIfUnavailable).
+export function sandboxMode(sandbox) {
+  if (sandbox?.enabled !== true) return "off";
+  return sandbox.allowUnsandboxedCommands === false && sandbox.failIfUnavailable === true ? "strict" : "soft";
 }
-
-// Managed keys the project had set by hand that a write would change or drop, so `sandbox --write` can say so.
-export function sandboxChanges(current = {}, want = {}) {
-  const get = (o, k) => k.split(".").reduce((v, p) => v?.[p], o);
-  return SANDBOX_MANAGED_KEYS.filter((k) => get(current, k) !== undefined && JSON.stringify(get(current, k)) !== JSON.stringify(get(want, k))).map(
-    (k) => `${k}: ${JSON.stringify(get(current, k))} → ${get(want, k) === undefined ? "removed" : JSON.stringify(get(want, k))}`,
-  );
-}
-
-const canonical = (v) =>
-  Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v;
-const sameJson = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 function onPath(name) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => dir && existsSync(join(dir, name)));
@@ -899,12 +875,33 @@ export function projectPolicyProblems(core, project, cases) {
     else seen.add(r.id);
   }
   const requiredIds = core ? own.map((r) => r.id).filter(Boolean) : [];
-  return [...problems, ...runCases(effectivePolicy(core, project), cases, requiredIds)];
+  // Cases written for the old four-level scale expect old level names: read them on the new one, like the policy.
+  const old = (project?.version ?? 3) < 3;
+  const current = old ? cases?.map((c) => (/^R[0-3]$/.test(c.expect) ? { ...c, expect: toCurrentLevel(c.expect) } : c)) : cases;
+  return [...problems, ...runCases(effectivePolicy(core, project), current, requiredIds)];
 }
 
 // ---------- findings ----------
 
-export function findingsStatus(markdown, promoteAfter = 2) {
+// Words loaded into every task: the entry file with its `@file` imports, and each skill's and agent's description.
+export function alwaysReadWords(root) {
+  const read = (p) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const entry = read(join(root, "CLAUDE.md")) || read(join(root, "AGENTS.md"));
+  const parts = [entry.replace(/^@(\S+)\s*$/gm, (_, f) => read(join(root, f)))];
+  for (const [dir, file] of [["skills", (n) => join(n, "SKILL.md")], ["agents", (n) => n]]) {
+    const base = join(root, ".claude", dir);
+    for (const n of existsSync(base) ? readdirSync(base) : []) parts.push(/^description:(.*)$/m.exec(read(join(base, file(n))))?.[1] ?? "");
+  }
+  return parts.join(" ").split(/\s+/).filter(Boolean).length;
+}
+
+export function findingsStatus(markdown, promoteAfter = 1) {
   const section = (title) => {
     const start = markdown.search(new RegExp(`^##\\s+${title}`, "mi"));
     if (start === -1) return "";
@@ -967,14 +964,13 @@ export function policyAt(root, ref, { allowMissingRef = false } = {}) {
   return { policy: effectivePolicy(show(".harness/core.json"), project), source: ref };
 }
 
-function formatResult(result, { problems, warnings }, format, source) {
-  if (format === "json") return JSON.stringify({ ...result, problems, warnings, policy: source }, null, 2);
+function formatResult(result, problems, format, source) {
+  if (format === "json") return JSON.stringify({ ...result, problems, policy: source }, null, 2);
   const md = format === "markdown";
   const meaning = {
-    R0: "can be undone with a revert",
-    R1: "can be undone, with some work",
-    R2: "hard to undo: merging it means you accept it",
-    R3: "has a step that cannot be undone: a person must run it",
+    R0: "can be undone with a revert or a little work",
+    R1: "hard to undo: merging it means you accept it",
+    R2: "has a step that cannot be undone: a person must run it",
   };
   const relaxed = result.requires && result.requires !== result.tier;
   const head = relaxed
@@ -992,43 +988,63 @@ function formatResult(result, { problems, warnings }, format, source) {
     const text = `${h.path} ${h.why}. If it does, add the file to a rule in .harness/policy.json — \`${h.line}\``;
     out.push(md ? `- :mag: ${text}` : `  CHECK: ${text}`);
   }
-  for (const w of warnings) out.push(md ? `- :warning: ${w}` : `  WARNING: ${w}`);
   for (const p of problems) out.push(md ? `- :x: ${p}` : `  BLOCKED: ${p}`);
   out.push(md ? `\n<sub>Judged with the policy from ${source}.</sub>` : `  (policy: ${source})`);
   return out.join("\n");
 }
 
+// The remote's default branch (origin/main or origin/master), or origin/main when git cannot tell.
+function defaultBase(root) {
+  try {
+    return git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root).trim() || "origin/main";
+  } catch {
+    return "origin/main";
+  }
+}
+
 function cmdClassify(argv) {
   const root = findRoot();
   const staged = argv.includes("--staged");
-  const base = arg(argv, "--base", process.env.HARNESS_BASE ?? "origin/main");
+  const base = arg(argv, "--base", process.env.HARNESS_BASE ?? defaultBase(root));
   const { policy, source } = policyAt(root, staged ? "HEAD" : base, { allowMissingRef: staged });
-  const diffArgs = staged ? ["diff", "--staged", "--no-color", "-U0"] : ["diff", "--no-color", "-U0", `${base}...HEAD`];
+  // Renames are a delete plus an add, so moving a protected file away is judged on its old path too.
+  const diffArgs = ["-c", "core.quotePath=false", "diff", "--no-renames", "--no-color", "-U0", ...(staged ? ["--staged"] : [`${base}...HEAD`])];
   const result = classify(parseUnifiedDiff(git(diffArgs, root)), policy);
   const bodyFile = arg(argv, "--pr-body-file");
-  const verdict = argv.includes("--enforce")
-    ? enforce(result, { prBody: bodyFile ? readFileSync(bodyFile, "utf8") : undefined, policy })
-    : { problems: [], warnings: [] };
-  console.log(formatResult(result, verdict, arg(argv, "--format", "text"), source));
-  return verdict.problems.length > 0 ? 1 : 0;
+  const problems = argv.includes("--enforce")
+    ? enforce(result, { prBody: bodyFile ? readFileSync(bodyFile, "utf8") : undefined, policy, author: arg(argv, "--author", "") })
+    : [];
+  console.log(formatResult(result, problems, arg(argv, "--format", "text"), source));
+  return problems.length > 0 ? 1 : 0;
 }
 
 function cmdGuard(argv) {
-  // Codex hooks cannot "ask" yet: there, R2 is left to Codex's own approval prompts and only R3 is denied.
+  // Codex hooks cannot "ask" yet: there, R1 is left to Codex's own approval prompts and only R2 is denied.
   const canAsk = arg(argv, "--agent", "claude") !== "codex";
   const input = JSON.parse(readStdin() || "{}");
   const command = input?.tool_input?.command;
   if (!command) return 0;
-  const root = findRoot(input.cwd);
+  // The project root comes from Claude Code, not from the command's folder: a policy planted in a subfolder
+  // cannot replace the project's.
+  const root = findRoot(process.env.CLAUDE_PROJECT_DIR || input.cwd);
   const policy = loadPolicy(root);
-  const verdict = guard(command, policy);
+  let verdict = guard(command, policy);
+  // Merging: the level of the pull request decides, not the command. If it needs the person, the person says yes.
+  const pr = mergeTarget(command, policy);
+  if (pr !== null && verdict.tier !== "R2" && !verdict.ask) {
+    const gate = mergeGate(prDiff(pr, root), policy);
+    if (gate) verdict = gate;
+  }
   const action = decision(verdict, policy, canAsk ? "claude" : "codex");
   if (action !== "allow") logGuardDecision(root, { t: new Date().toISOString(), decision: action, tier: verdict.tier, id: verdict.id ?? verdict.why });
   if (action === "deny") {
-    const reason = `coding-agent-harness: this cannot be undone (R3): ${verdict.why}. The agent never runs it. Tell the person, in plain words, what cannot be undone, and give them the exact command to run themselves (docs/runbooks/).`;
+    const reason =
+      verdict.tier === "R2"
+        ? `coding-agent-harness: this cannot be undone (R2): ${verdict.why}. The agent never runs it. Tell the person, in plain words, what cannot be undone, and give them the exact command to run themselves (docs/runbooks/).`
+        : `coding-agent-harness: this needs the person's yes (R1): ${verdict.why}. Codex cannot ask here: tell the person what it does and give them the exact command.`;
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
   } else if (action === "ask") {
-    const reason = `coding-agent-harness: this is hard to undo (R2): ${verdict.why}. Allow it only if you asked for it.`;
+    const reason = `coding-agent-harness: this is hard to undo (R1): ${verdict.why}. Allow it only if you asked for it.`;
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: reason } }));
   }
   return 0;
@@ -1049,32 +1065,6 @@ function cmdObserve() {
   } catch {
     // Measuring must never get in the way.
   }
-  return 0;
-}
-
-// Writes policy.sandbox into .claude/settings.json (with --write), or reports whether they match.
-function cmdSandbox(argv) {
-  const root = findRoot();
-  const policy = loadPolicy(root);
-  const path = join(root, ".claude", "settings.json");
-  const settings = readJson(path, { placeholderIsAbsent: true });
-  if (!settings) throw new Error("No .claude/settings.json: copy it from coding-agent-harness (docs/INSTALL.md).");
-  const want = sandboxSettings(policy, settings.sandbox ?? {});
-  const what = `mode ${policy.sandbox?.mode ?? "off"}, ${(policy.sandbox?.allowedDomains ?? []).length} allowed domain(s)`;
-  if (sameJson(want, settings.sandbox ?? {})) {
-    console.log(`Sandbox: ${what}. .claude/settings.json matches policy.sandbox.`);
-    return 0;
-  }
-  if (!argv.includes("--write")) {
-    console.log(`.claude/settings.json does not match policy.sandbox (${what}). Run: node .harness/harness.mjs sandbox --write`);
-    return 1;
-  }
-  // Atomic: a half-written settings file would make Claude Code drop it whole, guard hook and deny rules included.
-  const tmp = `${path}.harness-tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...settings, sandbox: want }, null, 2)}\n`);
-  renameSync(tmp, path);
-  for (const c of sandboxChanges(settings.sandbox ?? {}, want)) console.log(`  changed ${c}`);
-  console.log(`Sandbox: ${what}. Written to .claude/settings.json; it applies from the next Claude Code session.`);
   return 0;
 }
 
@@ -1230,8 +1220,8 @@ function cmdDoctor(argv) {
     note: true,
     what:
       stageApplies(policy)
-        ? "stage: pre-live. R2 is merged by the agent on green CI, except the harness and secrets. Switch to post-live at the first real user, payment, personal data, public deploy or outside API consumer"
-        : `stage: post-live${policy.stage === "post-live" ? "" : policy.stage ? ` (stage "${policy.stage}" relaxes nothing without core.json stages)` : " (no stage set)"}. R2 needs the human's merge`,
+        ? "stage: pre-live. R1 is merged by the agent on green CI, except the harness and secrets. Switch to post-live at the first real user, payment, personal data, public deploy or outside API consumer"
+        : `stage: post-live${policy.stage === "post-live" ? "" : policy.stage ? ` (stage "${policy.stage}" relaxes nothing without core.json stages)` : " (no stage set)"}. R1 needs the human's merge`,
   });
   for (const d of duplicatedCoreRules(core, project)) {
     add(false, `project rule "${d.project}" duplicates core rule "${d.core}"`, "remove it from policy.json: the core already has it");
@@ -1239,6 +1229,9 @@ function cmdDoctor(argv) {
   for (const d of project.disable ?? []) results.push({ note: true, what: `core rule "${d.id}" is disabled: ${d.why}` });
   const caseProblems = projectPolicyProblems(core, project, loadCases(root));
   add(caseProblems.length === 0, "every project rule is proven by cases (.harness/cases.json)", caseProblems[0]);
+
+  // The fixed cost of every task: measured and shown, never blocked (harness-review decides what to cut).
+  results.push({ note: true, what: `instructions the agent reads on every task: ${alwaysReadWords(root)} words (CLAUDE.md or AGENTS.md, skill and agent descriptions)` });
 
   // How often the guard stopped the agent. A rule that stops it often is a finding: a false positive, or work the
   // process should route differently (docs/IMPROVING.md).
@@ -1250,16 +1243,9 @@ function cmdDoctor(argv) {
     add(false, `guard rule "${r.id}": ${r.decision} ${r.count} times in 30 days (guard.noisyAfter: ${noisyAfter})`,"check for a false positive and record a finding (docs/IMPROVING.md)");
   }
 
-  // The sandbox: what policy.sandbox asks for, whether .claude/settings.json says the same, and what it costs.
-  const sandboxMode = policy.sandbox?.mode ?? "off";
-  const settings = readJson(join(root, ".claude", "settings.json"), { placeholderIsAbsent: true });
-  if (settings) {
-    add(
-      sameJson(sandboxSettings(policy, settings.sandbox ?? {}), settings.sandbox ?? {}),
-      `the sandbox in .claude/settings.json matches policy.sandbox (mode ${sandboxMode})`,
-      "run `node .harness/harness.mjs sandbox --write`",
-    );
-  }
+  // The sandbox, as .claude/settings.json sets it, and what it costs.
+  const mode = sandboxMode(readJson(join(root, ".claude", "settings.json"), { placeholderIsAbsent: true })?.sandbox);
+  results.push({ note: true, what: `sandbox (.claude/settings.json): ${mode}` });
   const local = readJson(join(root, ".claude", "settings.local.json"), { placeholderIsAbsent: true })?.sandbox;
   if (local && Object.keys(local).length) {
     results.push({ note: true, what: `.claude/settings.local.json overrides the sandbox on this machine (${Object.keys(local).join(", ")})` });
@@ -1267,11 +1253,11 @@ function cmdDoctor(argv) {
   const prompts = promptStats(readGuardLog(root));
   results.push({ note: true, what: `permission prompts, last 30 days: ${prompts.prompts}, of which ${prompts.unsandboxed} to run outside the sandbox` });
   const measuredDays = prompts.oldest ? (Date.now() - prompts.oldest) / 86400000 : 0;
-  if (!stageApplies(policy) && sandboxMode === "soft" && prompts.unsandboxed === 0 && measuredDays >= 14) {
+  if (!stageApplies(policy) && mode === "soft" && prompts.unsandboxed === 0 && measuredDays >= 14) {
     results.push({
       note: true,
       what:
-        'no logged command had to leave the sandbox in 30 days: sandbox.mode "strict" may cost no interruptions. Propose it to the human, saying that blocked sites and retries matching an allow rule are not counted, and that strict stops Claude Code where the sandbox cannot run',
+        "no logged command had to leave the sandbox in 30 days: a strict sandbox (allowUnsandboxedCommands false, failIfUnavailable true) may cost no interruptions. Propose it to the human, saying that blocked sites and retries matching an allow rule are not counted, and that strict stops Claude Code where the sandbox cannot run",
     });
   }
   // Only where Claude Code runs (not in CI): the version that makes the guard fail closed, and the sandbox packages.
@@ -1279,7 +1265,7 @@ function cmdDoctor(argv) {
     const v = spawnSync("claude", ["--version"], { encoding: "utf8", timeout: 5000 });
     const ok = v.status === 0 ? claudeCodeVersionOk(v.stdout) : null;
     if (ok !== null) add(ok, `Claude Code is ${MIN_CLAUDE_CODE.join(".")} or later, so a broken guard blocks commands instead of letting them through`, "update Claude Code");
-    if (process.platform === "linux" && sandboxMode !== "off") {
+    if (process.platform === "linux" && mode !== "off") {
       add(
         onPath("bwrap") && onPath("socat"),
         "the sandbox can run (bubblewrap and socat installed)",
@@ -1294,8 +1280,8 @@ function cmdDoctor(argv) {
   } else {
     const findingsPath = join(root, "docs", "quality", "FINDINGS.md");
     if (existsSync(findingsPath)) {
-      const { due } = findingsStatus(readFileSync(findingsPath, "utf8"), policy.findings?.promoteAfter ?? 2);
-      for (const d of due) add(false, `finding category \`${d.category}\` promoted (seen ${d.count} times)`, "promote it to a type, lint rule, test or check (docs/IMPROVING.md)");
+      const { due } = findingsStatus(readFileSync(findingsPath, "utf8"), policy.findings?.promoteAfter ?? 1);
+      for (const d of due) add(false, `finding category \`${d.category}\` has an automatic defense (seen ${d.count} time(s))`, "add the lowest check that can stop it: a type, lint rule, test or hook. If none can, list it under Promoted with Defense `none` and why (docs/IMPROVING.md)");
       if (due.length === 0) add(true, "no finding category is waiting to be promoted");
     } else {
       add(false, "docs/quality/FINDINGS.md exists", "create it from the template");
@@ -1353,7 +1339,6 @@ export const UPSTREAM = "https://github.com/MinusRave/coding-agent-harness";
 export const REPLACED_PARTS = [".harness/harness.mjs", ".harness/core.json", ".harness/VERSION", ".harness/test/**"];
 // Compared, then merged by the agent: a project may have adapted any of these.
 export const REVIEWED_PARTS = [
-  "docs/policy-recipes/**",
   ".claude/skills/**",
   ".claude/agents/**",
   ".claude/settings.json",
@@ -1368,8 +1353,6 @@ export const REVIEWED_PARTS = [
   "docs/INSTALL.md",
   "docs/runbooks/**",
   "docs/decisions/0000-template.md",
-  "docs/plans/PLAN_TEMPLATE.md",
-  "docs/journal/ENTRY_TEMPLATE.md",
 ];
 
 const versionParts = (v) => String(v ?? "").trim().split(".").map((n) => Number.parseInt(n, 10) || 0);
@@ -1475,7 +1458,7 @@ function cmdUpdate(argv) {
   }
   const branch = git(["rev-parse", "--abbrev-ref", "HEAD"], root).trim();
   if (["main", "master"].includes(branch)) {
-    console.error(`\nOn ${branch}: an update touches the harness (R2). Run: git switch -c harness/update-v${latest}`);
+    console.error(`\nOn ${branch}: an update touches the harness (R1). Run: git switch -c harness/update-v${latest}`);
     return 1;
   }
   const dirty = git(["status", "--porcelain", "--", ...replaced.map((p) => p.path).filter((p) => existsSync(join(root, p)))], root).trim();
@@ -1491,7 +1474,7 @@ function cmdUpdate(argv) {
       writeFileSync(dest, readFileSync(join(copy, p.path)));
     }
   }
-  console.log(`\nReplaced ${replaced.length} file(s). Now merge the files listed above, then run check and doctor and open the PR (R2).`);
+  console.log(`\nReplaced ${replaced.length} file(s). Now merge the files listed above, then run check and doctor and open the PR (R1).`);
   return 0;
 }
 
@@ -1514,7 +1497,6 @@ if (isMain) {
     check: cmdCheck,
     doctor: cmdDoctor,
     "wait-ci": cmdWaitCi,
-    sandbox: cmdSandbox,
     update: cmdUpdate,
   };
   if (!commands[cmd]) {

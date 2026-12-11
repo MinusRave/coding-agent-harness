@@ -6,13 +6,13 @@
       "id": "shell.recursive-delete",
       "pattern": "rm\\s+(.*\\s)?(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?=\\s|$)",
       "unless": "^rm\\s+(-\\S+\\s+)+((\\./)?([\\w.-]+/)*{generatedDirs}/?\\s*)+$",
-      "tier": "R3",
+      "tier": "R2",
       "why": "recursive delete outside generated folders"
     },
     {
       "id": "shell.discard-local-work",
       "pattern": "git\\s+(reset\\s+--hard|clean\\s+-[a-zA-Z]*f)",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "throws away uncommitted work"
     },
@@ -20,7 +20,7 @@
       "id": "shell.http-write",
       "pattern": "curl\\b.*\\s(?:(?:-X|--request)[\\s=]*['\"]?(?:[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\\b|(?:-d|--data(?:-raw|-binary|-urlencode|-ascii)?|--json|-F|--form(?:-string)?|-T|--upload-file)(?=[\\s=]|$))|wget\\b.*\\s--(?:post-data|post-file|method|body-data|body-file)\\b",
       "unless": "^curl(?=.*\\s(?:(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?|\"(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?\"|'(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?')(?:\\s|$))(?:\\s+(?:(?:(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?|\"(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?\"|'(?:https?://)?(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s\"'@\\x60$<>|;&()]*)?')|(?:-[sSivfkgGI]+|--(?:silent|show-error|include|verbose|fail|fail-with-body|insecure|compressed|globoff|no-progress-meter|http1\\.1|http2))|(?:-[XHdFowuAebcm]|--(?:request|header|data|data-raw|data-binary|data-urlencode|data-ascii|json|form|form-string|output|write-out|user|user-agent|referer|cookie|cookie-jar|max-time|connect-timeout))(?:=|\\s+)(?:\"[^\"\\x60$]*\"|'[^']*'|[^\\s\"'\\x60$<>|;&()]+)))*\\s*$",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "writes to an external API, outside any PR (requests that only reach localhost are skipped)"
     }

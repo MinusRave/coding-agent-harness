@@ -4,25 +4,11 @@
   "sandbox": { "allowedDomains": ["pypi.org", "files.pythonhosted.org"] },
   "rules": [
     {
-      "id": "python.dependency",
-      "glob": ["**/requirements*.txt", "**/requirements/*.txt"],
-      "pattern": "^\\s*[A-Za-z0-9_.\\[\\],-]+\\s*(==|>=|~=|<=|>|<)",
-      "tier": "R1",
-      "why": "dependency added or changed"
-    },
-    {
-      "id": "python.pyproject-dependency",
-      "glob": ["**/pyproject.toml"],
-      "pattern": "^\\s*\"[A-Za-z0-9_.-]+(\\[[^\\]]*\\])?\\s*(==|>=|~=|<=|<|>|!=)|^\\s*(?!(version|python|name|description|readme|license|requires-python)\\s*=)[A-Za-z0-9_.-]+\\s*=\\s*(\"[\\^~=<>]*\\d|\\{.*\\bversion\\s*=)",
-      "tier": "R1",
-      "why": "dependency added or changed"
-    },
-    {
       "id": "python.quality-config",
       "glob": ["**/pyproject.toml", "**/setup.cfg", "**/.flake8", "**/ruff.toml", "**/.ruff.toml", "**/mypy.ini", "**/pytest.ini"],
       "pattern": ".+",
       "lines": "removed",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "removes or edits a quality rule (loosening a guard needs a human)"
     },
@@ -30,7 +16,7 @@
       "id": "python.disabled-check",
       "glob": ["**/*.py", "**/*.pyi"],
       "pattern": "#\\s*noqa|#\\s*type:\\s*ignore|#\\s*pyright:\\s*ignore|#\\s*pragma:\\s*no cover",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "disables a check in code"
     },
@@ -38,7 +24,7 @@
       "id": "python.skipped-test",
       "glob": ["**/*.py"],
       "pattern": "@pytest\\.mark\\.(skip|xfail)|@unittest\\.skip|pytest\\.skip\\(",
-      "tier": "R2",
+      "tier": "R1",
       "motive": "weaker checks",
       "why": "skips tests"
     },
@@ -46,7 +32,7 @@
       "id": "python.auth-code",
       "glob": ["**/*auth*.py"],
       "exclude": ["**/*author*"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "who can access what",
       "why": "authentication or access control"
     }
@@ -55,7 +41,7 @@
     {
       "id": "python.publish",
       "pattern": "(twine\\s+upload|poetry\\s+publish|uv\\s+publish|flit\\s+publish|hatch\\s+publish)\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "publishes a package"
     }
   ],
@@ -64,18 +50,13 @@
     "runners": ["uvx", "uv run", "pipx run", "poetry run", "pdm run", "hatch run"]
   },
   "cases": [
-    { "rule": "python.dependency", "path": "requirements.txt", "added": ["httpx==0.27.0"], "expect": "R1" },
-    { "rule": "python.dependency", "path": "requirements.txt", "added": ["# pinned for reproducible builds"], "expect": "R0" },
-    { "rule": "python.pyproject-dependency", "path": "pyproject.toml", "added": ["  \"httpx>=0.27\","], "expect": "R1" },
-    { "rule": "python.pyproject-dependency", "path": "pyproject.toml", "added": ["httpx = \"^0.27\""], "expect": "R1" },
-    { "rule": "python.pyproject-dependency", "path": "pyproject.toml", "added": ["description = \"my app\"", "version = \"1.2.0\""], "expect": "R0" },
-    { "rule": "python.quality-config", "path": "ruff.toml", "removed": ["select = [\"E\", \"F\", \"B\"]"], "expect": "R2" },
+    { "rule": "python.quality-config", "path": "ruff.toml", "removed": ["select = [\"E\", \"F\", \"B\"]"], "expect": "R1" },
     { "rule": "python.quality-config", "path": "ruff.toml", "added": ["extend-select = [\"UP\"]"], "expect": "R0" },
-    { "rule": "python.disabled-check", "path": "app/a.py", "added": ["x = f()  # type: ignore"], "expect": "R2" },
+    { "rule": "python.disabled-check", "path": "app/a.py", "added": ["x = f()  # type: ignore"], "expect": "R1" },
     { "rule": "python.disabled-check", "path": "docs/style.md", "added": ["Never add # noqa without a reason."], "expect": "R0" },
-    { "rule": "python.skipped-test", "path": "tests/test_a.py", "added": ["@pytest.mark.skip(reason='flaky')"], "expect": "R2" },
+    { "rule": "python.skipped-test", "path": "tests/test_a.py", "added": ["@pytest.mark.skip(reason='flaky')"], "expect": "R1" },
     { "rule": "python.skipped-test", "path": "tests/test_a.py", "added": ["@pytest.mark.parametrize('x', [1, 2])"], "expect": "R0" },
-    { "rule": "python.auth-code", "path": "app/oauth.py", "added": ["x = 1"], "expect": "R2" },
+    { "rule": "python.auth-code", "path": "app/oauth.py", "added": ["x = 1"], "expect": "R1" },
     { "rule": "python.auth-code", "path": "app/authors.py", "added": ["x = 1"], "expect": "R0" },
     { "rule": "python.publish", "command": "twine upload dist/*", "expect": "deny" },
     { "rule": "python.publish", "command": "twine check dist/*", "expect": "allow" },

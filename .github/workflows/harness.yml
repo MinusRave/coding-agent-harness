@@ -2,7 +2,7 @@ name: harness
 
 # The gate that counts. Local hooks are a convenience; this runs on every pull request.
 # Known limit: on `pull_request` GitHub runs the workflow file from the PR itself, so a PR could edit this file.
-# The risk job judges every PR with the BASE branch policy and CLI, so such a PR is still rated R2 ("changes the harness")
+# The risk job judges every PR with the BASE branch policy and CLI, so such a PR is still rated R1 ("changes the harness")
 # and says so to whoever merges. Branch protection (where your plan has it) closes the rest.
 on:
   pull_request:
@@ -42,13 +42,14 @@ jobs:
       - name: Classify and enforce (with the base branch policy and the base branch CLI)
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE: origin/${{ github.base_ref }}
         run: |
           printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           # The PR must not bring the code that judges it. On the first install the base has no CLI yet: use the PR's.
           git show "$BASE:.harness/harness.mjs" > "$RUNNER_TEMP/harness.mjs" 2>/dev/null || cp .harness/harness.mjs "$RUNNER_TEMP/harness.mjs"
           set +e
-          node "$RUNNER_TEMP/harness.mjs" classify --base "$BASE" --format markdown --enforce --pr-body-file "$RUNNER_TEMP/pr-body.md" | tee "$RUNNER_TEMP/tier.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          node "$RUNNER_TEMP/harness.mjs" classify --base "$BASE" --format markdown --enforce --pr-body-file "$RUNNER_TEMP/pr-body.md" --author "$PR_AUTHOR" | tee "$RUNNER_TEMP/tier.md" | tee -a "$GITHUB_STEP_SUMMARY"
           status="${PIPESTATUS[0]}"
           # An empty report means the CLI did not run: fail instead of passing silently.
           grep -q "coding-agent-harness:" "$RUNNER_TEMP/tier.md" || { echo "classify produced no report"; exit 1; }

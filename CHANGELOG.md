@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0
+
+- Three levels instead of four: R0 is what a revert or a little work undoes (the old R0 and R1), R1 is hard to undo (the old R2), R2 cannot be undone (the old R3). `guard.r2` is now `guard.r1`. A policy at `"version": 2` (and its cases) is read on the new scale until the project renumbers it and sets `"version": 3`; in a version-3 policy the old names are refused. Rules that only marked the old R1 are gone: `core.action-bump` and the recipes' dependency and `db.migration` rules.
+- Planning by risk: every request starts with a short plan in the conversation (pull requests, their level and order, parallel agents only when it pays), and every pull request leaves the product ready for production. The `plan-work` skill is gone; `docs/RISK.md` says it.
+- Every mistake becomes a defense the first time (`findings.promoteAfter` is 1 by default). One that no automatic check can hold is listed under *Promoted* with Defense `none`.
+- Every pull request is reviewed: CI asks for a `## Review` section at every level, and from R1 the review covers security. How to review is the agent's choice. `adopt-harness` puts a dependency audit in `check`.
+- The project docs are guarantees the agent fills from the templates and keeps true; "the code is the spec" is gone. `doctor` shows how many words the agent reads on every task.
+- Safety fixes from an outside review: the guard asks the person before merging a pull request whose level needs them (Codex refuses instead); the project root comes from Claude Code, so a policy planted in a subfolder cannot replace it; Edit and Write on the harness files ask; more ways around the git hooks and force pushes are caught (`LEFTHOOK=0`, `lefthook uninstall`, `--no-verif`, `-fu`, `"+main"`, `--admin`, `gh workflow disable`); `--force-with-lease` to your own branch and `git commit -uno` are allowed; renames are judged on the old path; swapping a GitHub Action is R1; R2 pull requests link their runbook; dependency bots need no Review section; `classify` finds the remote default branch.
+- Less machinery: the sandbox is set only in `.claude/settings.json` (no `policy.sandbox`, no `sandbox` command; `doctor` reads the mode from the settings); the check that agent docs agree with the guard is a plain self-test in English (no `instructionChecks`); no `decision` requirement or `references`, so `classify` has no warnings; no journal; recipes stay upstream, read from the install clone or `.git/harness/upstream`.
+- Less to read: one `reviewer` agent replaces `fresh-reviewer` and `risk-reviewer`; the written-plan option, `docs/FEATURES.md` and `examples/` are gone; every doc, skill and template is shorter. The README carries the six beliefs the harness is built on.
+
 ## 0.11.1
 
 First public release.

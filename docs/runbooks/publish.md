@@ -1,6 +1,6 @@
 # Runbook: publishing
 
-Level R3: a public repository, a released package or a message sent to users cannot be taken back.
+Level R2: a public repository, a released package or a message sent to users cannot be taken back.
 
 ## Before
 

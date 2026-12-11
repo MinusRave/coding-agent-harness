@@ -2,7 +2,8 @@
 // Run with: node --test .harness/test
 //
 // `core` is coding-agent-harness's stack-neutral core. `full` is the core plus every recipe in docs/policy-recipes/: the
-// same protection a project gets with every recipe applied.
+// same protection a project gets with every recipe applied. The recipes stay in coding-agent-harness, so in an
+// installed project the tests that need them are skipped.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -22,11 +23,11 @@ import {
   effectivePolicy,
   enforce,
   findingsStatus,
+  alwaysReadWords,
   globToRegExp,
   guard,
   guardLogPath,
   guardStats,
-  instructionConflicts,
   loadPolicy,
   maxTier,
   normalizeSegment,
@@ -36,7 +37,7 @@ import {
   riskMotives,
   rollbackSection,
   runCases,
-  sandboxSettings,
+  sandboxMode,
   shouldAsk,
   splitSegments,
   updatePlan,
@@ -74,11 +75,13 @@ const core = JSON.parse(readFileSync(join(root, ".harness", "core.json"), "utf8"
 // The project the tests run in: coding-agent-harness itself, or an installed project with its own rules and docs.
 const policy = loadPolicy(root);
 // coding-agent-harness itself is the only project with the template projects start from. Here the tests also pin the
-// defaults (post-edit, guard.r2 allow, a merge rule that does not ask) that an installed project may change.
+// defaults (post-edit, guard.r1 allow, a merge rule that does not ask) that an installed project may change.
 const isUpstream = existsSync(join(root, "template", ".harness", "policy.json"));
 // What the throwaway repositories get instead of the project's policy, so their results never depend on it.
 const fixturePolicyText = readFileSync(join(root, ".harness", "test", "fixtures", "policy.json"), "utf8");
 const testPolicy = effectivePolicy(core, JSON.parse(fixturePolicyText));
+// The "## Review" section every pull request needs, security included.
+const reviewed = "## Review\nA reviewer that did not write it read the diff. Security: no new access, no data exposed.";
 // A copy of an object without some keys (instead of destructuring into unused variables, which lint flags).
 const without = (o, ...keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
 // A copy of the harness in a throwaway folder, with the fixed policy and no project cases.
@@ -103,7 +106,8 @@ const asProject = (...rs) => ({
     runners: rs.flatMap((r) => r.guard?.runners ?? []),
   },
 });
-const full = effectivePolicy(core, { ...asProject(...recipes), references: testPolicy.references });
+const full = effectivePolicy(core, asProject(...recipes));
+const needsRecipes = recipes.length ? {} : { skip: "the recipes live in coding-agent-harness, not in the project" };
 const file = (path, added = [], removed = [], deleted = false) => ({ path, added, removed, deleted });
 const tierOf = (...files) => classify(files, full).tier;
 // Strings that look like dangerous commands are built at runtime (CODE_STANDARDS.md rule 4).
@@ -124,21 +128,21 @@ describe("globs", () => {
 describe("effective policy", () => {
   const coreLike = {
     defaultTier: "R0",
-    guard: { r2: "allow", generatedDirs: ["dist"] },
-    rules: [{ id: "c.a", glob: ["a/**"], tier: "R2", why: "a" }],
-    commands: [{ id: "c.b", pattern: "b\\b", tier: "R3", why: "b" }],
+    guard: { r1: "allow", generatedDirs: ["dist"] },
+    rules: [{ id: "c.a", glob: ["a/**"], tier: "R1", why: "a" }],
+    commands: [{ id: "c.b", pattern: "b\\b", tier: "R2", why: "b" }],
   };
 
   it("is the core plus the project's rules, with guard lists concatenated", () => {
     const p = effectivePolicy(coreLike, {
       check: "x",
-      rules: [{ id: "p.a", glob: ["p/**"], tier: "R1", why: "p" }],
+      rules: [{ id: "p.a", glob: ["p/**"], tier: "R0", why: "p" }],
       guard: { generatedDirs: ["node_modules"] },
     });
     assert.deepEqual(p.rules.map((r) => r.id), ["c.a", "p.a"]);
     assert.deepEqual(p.commands.map((r) => r.id), ["c.b"]);
     assert.deepEqual(p.guard.generatedDirs, ["dist", "node_modules"]);
-    assert.equal(p.guard.r2, "allow");
+    assert.equal(p.guard.r1, "allow");
     assert.equal(p.check, "x");
   });
 
@@ -154,10 +158,10 @@ describe("effective policy", () => {
   });
 
   it("merges tiers per key, so changing one tier keeps the Rollback requirement of the others", () => {
-    const p = effectivePolicy(core, { tiers: { R1: { requires: ["ci"] } } });
-    assert.deepEqual(p.tiers.R1.requires, ["ci"]);
-    assert.ok(p.tiers.R2.requires.includes("rollback-plan"));
-    assert.equal(enforce({ tier: "R3" }, { prBody: "## Summary\nx", policy: p }).problems.length, 1);
+    const p = effectivePolicy(core, { tiers: { R0: { requires: ["ci"] } } });
+    assert.deepEqual(p.tiers.R0.requires, ["ci"]);
+    assert.ok(p.tiers.R1.requires.includes("rollback-plan"));
+    assert.match(enforce({ tier: "R2" }, { prBody: `## Summary\nx\n\n${reviewed}\n\nRunbook: docs/runbooks/publish.md`, policy: p }).join(), /"## Rollback" section/);
   });
 
   it("refuses to disable the rules that protect the harness and secrets", () => {
@@ -175,14 +179,37 @@ describe("effective policy", () => {
 
   it("refuses to run without core.json, instead of running with no core rules", () => {
     assert.throws(() => effectivePolicy(null, { version: 2, rules: [] }), /core\.json is missing/);
-    assert.throws(() => effectivePolicy(undefined, { rules: [{ glob: ["x/**"], tier: "R2", why: "x" }] }), /core\.json is missing/);
+    assert.throws(() => effectivePolicy(undefined, { rules: [{ glob: ["x/**"], tier: "R1", why: "x" }] }), /core\.json is missing/);
     assert.ok(effectivePolicy(core, { rules: [] }));
+  });
+
+  it("reads a version-2 policy (four levels) on the new scale, so an updated project keeps its protection", () => {
+    const old = effectivePolicy(core, {
+      version: 2,
+      guard: { r2: "ask" },
+      rules: [{ id: "p.drop", glob: ["db/**"], tier: "R3", why: "x" }, { id: "p.dep", glob: ["package.json"], tier: "R1", why: "x" }],
+      commands: [{ id: "p.wipe", pattern: "wipe\\b", tier: "R3", why: "x" }],
+    });
+    assert.deepEqual(old.rules.filter((r) => r.id.startsWith("p.")).map((r) => r.tier), ["R2", "R0"]);
+    assert.equal(guard("wipe all", old).tier, "R2");
+    assert.equal(old.guard.r1, "ask");
+    assert.deepEqual(projectPolicyProblems(core, { version: 2, commands: [{ id: "p.wipe", pattern: "wipe\\b", tier: "R3", why: "x" }] }, [
+      { rule: "p.wipe", command: "wipe all", expect: "R3" },
+      { rule: "p.wipe", command: "wiper", expect: "R0" },
+    ]), []);
+  });
+
+  it("refuses old level names in a version-3 policy: there they are a mistake", () => {
+    const v3 = (o) => () => effectivePolicy(core, { version: 3, ...o });
+    assert.throws(v3({ rules: [{ id: "p.drop", glob: ["db/**"], tier: "R3", why: "x" }] }), /tier "R3".*R3 became R2/);
+    assert.throws(v3({ tiers: { R3: { requires: ["ci"] } } }), /tiers\.R3/);
+    assert.throws(v3({ guard: { r2: "ask" } }), /rename it guard\.r1/);
+    assert.ok(effectivePolicy(core, { version: 3, guard: { r1: "ask" }, rules: [{ id: "p.drop", glob: ["db/**"], tier: "R2", why: "x" }] }));
   });
 
   it("the test fixture policy loads and adds nothing to the core, so throwaway repositories never depend on a project", () => {
     const fixture = JSON.parse(fixturePolicyText);
     assert.deepEqual([fixture.rules, fixture.commands, fixture.disable, fixture.hints ?? []], [[], [], [], []]);
-    assert.equal(fixture.instructionChecks, undefined);
     assert.equal(testPolicy.rules.length, core.rules.length);
     assert.equal(testPolicy.commands.length, core.commands.length);
   });
@@ -215,15 +242,15 @@ describe("core", () => {
     assert.equal(new Set(ids).size, ids.length);
   });
 
-  it("does not rate prose that names a disabling marker", () => {
+  it("does not rate prose that names a disabling marker", needsRecipes, () => {
     const corePolicy = effectivePolicy(core, {});
-    assert.equal(classify([file("docs/plans/PLAN_X.md", ["- `@ts-ignore` and `it.skip(` are rated R2"])], corePolicy).tier, "R0");
-    assert.equal(tierOf(file("docs/plans/PLAN_X.md", ["- `@ts-ignore` and `it.skip(` are rated R2"])), "R0");
-    assert.equal(tierOf(file("src/a.ts", ["// @ts-ignore"])), "R2");
+    assert.equal(classify([file("docs/plans/PLAN_X.md", ["- `@ts-ignore` and `it.skip(` are rated R1"])], corePolicy).tier, "R0");
+    assert.equal(tierOf(file("docs/plans/PLAN_X.md", ["- `@ts-ignore` and `it.skip(` are rated R1"])), "R0");
+    assert.equal(tierOf(file("src/a.ts", ["// @ts-ignore"])), "R1");
   });
 });
 
-describe("recipes", () => {
+describe("recipes", needsRecipes, () => {
   it("exist", () => assert.ok(recipes.length > 0, "docs/policy-recipes/ is empty"));
 
   for (const r of recipes) {
@@ -244,12 +271,12 @@ describe("recipes", () => {
 
 describe("policy cases", () => {
   const project = {
-    rules: [{ id: "p.money", glob: ["**/wallet/**"], tier: "R2", why: "money" }],
-    commands: [{ id: "p.wipe", pattern: "wipe-db\\b", tier: "R3", why: "wipes the database" }],
+    rules: [{ id: "p.money", glob: ["**/wallet/**"], tier: "R1", why: "money" }],
+    commands: [{ id: "p.wipe", pattern: "wipe-db\\b", tier: "R2", why: "wipes the database" }],
   };
   const p = effectivePolicy(core, project);
   const good = [
-    { rule: "p.money", path: "src/wallet/a.ts", added: ["x"], expect: "R2" },
+    { rule: "p.money", path: "src/wallet/a.ts", added: ["x"], expect: "R1" },
     { rule: "p.money", path: "src/walletless/a.ts", added: ["x"], expect: "R0" },
     { rule: "p.wipe", command: "wipe-db --all", expect: "deny" },
     { rule: "p.wipe", command: "echo wipe-db", expect: "allow" },
@@ -260,8 +287,8 @@ describe("policy cases", () => {
   });
 
   it("reports a wrong expectation with the actual result", () => {
-    const problems = runCases(p, [{ ...good[0], expect: "R3" }], []);
-    assert.match(problems[0], /expected R3, got R2/);
+    const problems = runCases(p, [{ ...good[0], expect: "R2" }], []);
+    assert.match(problems[0], /expected R2, got R1/);
   });
 
   it("reports a rule with no quiet case, or no firing case", () => {
@@ -270,7 +297,7 @@ describe("policy cases", () => {
   });
 
   it("requires ids and cases for every project rule", () => {
-    assert.match(projectPolicyProblems(core, { rules: [{ glob: ["x/**"], tier: "R2", why: "x" }] }, [])[0], /no "id"/);
+    assert.match(projectPolicyProblems(core, { rules: [{ glob: ["x/**"], tier: "R1", why: "x" }] }, [])[0], /no "id"/);
     assert.equal(projectPolicyProblems(core, project, good).length, 0);
     assert.ok(projectPolicyProblems(core, project, []).length > 0);
   });
@@ -282,20 +309,21 @@ describe("policy cases", () => {
 });
 
 describe("tiers", () => {
-  it("orders R0 < R1 < R2 < R3", () => {
-    assert.equal(maxTier("R1", "R3"), "R3");
-    assert.equal(maxTier("R2", "R0"), "R2");
+  it("orders R0 < R1 < R2", () => {
+    assert.equal(maxTier("R0", "R2"), "R2");
+    assert.equal(maxTier("R1", "R0"), "R1");
+    assert.equal(maxTier("R2", "R1"), "R2");
   });
 
   it("treats an ordinary code change as R0", () => {
     assert.equal(tierOf(file("src/app.ts", ["export const a = 1;"])), "R0");
   });
 
-  it("treats an additive migration as R1", () => {
-    assert.equal(tierOf(file("db/migrations/0002.sql", ["ALTER TABLE jobs ADD COLUMN outcome text;"])), "R1");
+  it("treats an additive migration as R0", needsRecipes, () => {
+    assert.equal(tierOf(file("db/migrations/0002.sql", ["ALTER TABLE jobs ADD COLUMN outcome text;"])), "R0");
   });
 
-  it("treats destructive migrations as R3", () => {
+  it("treats destructive migrations as R2", needsRecipes, () => {
     for (const sql of [
       "ALTER TABLE jobs DROP COLUMN error;",
       `${drop} users;`,
@@ -304,24 +332,24 @@ describe("tiers", () => {
       "ALTER TABLE a ALTER COLUMN b TYPE integer;",
       "DELETE FROM sessions;",
     ]) {
-      assert.equal(tierOf(file("db/migrations/0003.sql", [sql])), "R3", sql);
+      assert.equal(tierOf(file("db/migrations/0003.sql", [sql])), "R2", sql);
     }
   });
 
-  it("does not count a trigger that protects data from TRUNCATE as destructive", () => {
+  it("does not count a trigger that protects data from TRUNCATE as destructive", needsRecipes, () => {
     for (const sql of [
       "CREATE TRIGGER no_truncate BEFORE TRUNCATE ON ledger EXECUTE FUNCTION forbid();",
       "CREATE TRIGGER audit AFTER INSERT OR UPDATE OR TRUNCATE ON ledger EXECUTE FUNCTION log();",
     ]) {
-      assert.equal(tierOf(file("db/migrations/0004.sql", [sql])), "R1", sql);
+      assert.equal(tierOf(file("db/migrations/0004.sql", [sql])), "R0", sql);
     }
     for (const sql of ["TRUNCATE TABLE ledger;", "TRUNCATE ledger;", "-- after the import, or\tTRUNCATE ledger;", "GRANT SELECT ON a TO b; TRUNCATE ledger;"]) {
-      assert.equal(tierOf(file("db/migrations/0004.sql", [sql])), "R3", sql);
+      assert.equal(tierOf(file("db/migrations/0004.sql", [sql])), "R2", sql);
     }
-    assert.equal(tierOf(file("db/migrations/0004.sql", ["GRANT TRUNCATE ON ledger TO admin;"])), "R1");
+    assert.equal(tierOf(file("db/migrations/0004.sql", ["GRANT TRUNCATE ON ledger TO admin;"])), "R0");
   });
 
-  it("treats removing a database-side protection as R2: nothing is lost now, later mistakes are no longer stopped", () => {
+  it("treats removing a database-side protection as R1: nothing is lost now, later mistakes are no longer stopped", needsRecipes, () => {
     for (const sql of [
       "DROP TRIGGER no_truncate ON ledger;",
       "DROP FUNCTION forbid();",
@@ -329,12 +357,12 @@ describe("tiers", () => {
       "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY;",
       "DROP POLICY owner_only ON accounts;",
     ]) {
-      assert.equal(tierOf(file("db/migrations/0005.sql", [sql])), "R2", sql);
+      assert.equal(tierOf(file("db/migrations/0005.sql", [sql])), "R1", sql);
     }
-    assert.equal(tierOf(file("db/migrations/0005.sql", ["ALTER TABLE ledger ENABLE TRIGGER no_delete;"])), "R1");
+    assert.equal(tierOf(file("db/migrations/0005.sql", ["ALTER TABLE ledger ENABLE TRIGGER no_delete;"])), "R0");
   });
 
-  it("hints at money or access code outside the watched folders, without changing the tier", () => {
+  it("hints at money or access code outside the watched folders, without changing the tier", needsRecipes, () => {
     const hints = (...files) => classify(files, full).hints.map((h) => [h.id, h.path]);
     assert.deepEqual(hints(file("src/credits/spend.ts", ["await refundCredits(user, 5);"])), [["domain.hint-money", "src/credits/spend.ts"]]);
     assert.deepEqual(hints(file("app/models/user.py", ["user.balance -= cost"])), [["domain.hint-money", "app/models/user.py"]]);
@@ -342,7 +370,7 @@ describe("tiers", () => {
     assert.equal(classify([file("src/credits/spend.ts", ["await refundCredits(user, 5);"])], full).tier, "R0");
   });
 
-  it("gives no hint where a rule already rated the file R2, in tests, in prose, or on reads", () => {
+  it("gives no hint where a rule already rated the file R1, in tests, in prose, or on reads", () => {
     const hints = (...files) => classify(files, full).hints;
     assert.deepEqual(hints(file("packages/billing/refund.ts", ["await refund(charge);"])), []);
     assert.deepEqual(hints(file("src/credits/spend.test.ts", ["await refundCredits(user, 5);"])), []);
@@ -350,33 +378,33 @@ describe("tiers", () => {
     assert.deepEqual(hints(file("src/ui/wallet.tsx", ["if (balance === 0) return <Empty />;", "const label = formatCredit(x)"])), []);
   });
 
-  it("treats deleting an applied migration as R3", () => {
-    assert.equal(tierOf(file("db/migrations/0001.sql", [], ["CREATE TABLE a();"], true)), "R3");
+  it("treats deleting an applied migration as R2", needsRecipes, () => {
+    assert.equal(tierOf(file("db/migrations/0001.sql", [], ["CREATE TABLE a();"], true)), "R2");
   });
 
-  it("treats money, auth, public contracts and infra as R2", () => {
-    assert.equal(tierOf(file("packages/billing/src/invoice.ts", ["x"])), "R2");
-    assert.equal(tierOf(file("src/auth/session.ts", ["x"])), "R2");
-    assert.equal(tierOf(file("app/api/v1/jobs/route.ts", ["x"])), "R2");
-    assert.equal(tierOf(file("infra/main.tf", ["x"])), "R2");
+  it("treats money, auth, public contracts and infra as R1", needsRecipes, () => {
+    assert.equal(tierOf(file("packages/billing/src/invoice.ts", ["x"])), "R1");
+    assert.equal(tierOf(file("src/auth/session.ts", ["x"])), "R1");
+    assert.equal(tierOf(file("app/api/v1/jobs/route.ts", ["x"])), "R1");
+    assert.equal(tierOf(file("infra/main.tf", ["x"])), "R1");
   });
 
-  it("treats any change to the harness itself as R2", () => {
-    assert.equal(tierOf(file(".harness/policy.json", ["{}"])), "R2");
-    assert.equal(tierOf(file(".harness/core.json", ["{}"])), "R2");
-    assert.equal(tierOf(file(".harness/cases.json", ["{}"])), "R2");
-    assert.equal(tierOf(file(".claude/settings.json", ["{}"])), "R2");
-    assert.equal(tierOf(file(".github/workflows/ci.yml", ["x"])), "R2");
+  it("treats any change to the harness itself as R1", () => {
+    assert.equal(tierOf(file(".harness/policy.json", ["{}"])), "R1");
+    assert.equal(tierOf(file(".harness/core.json", ["{}"])), "R1");
+    assert.equal(tierOf(file(".harness/cases.json", ["{}"])), "R1");
+    assert.equal(tierOf(file(".claude/settings.json", ["{}"])), "R1");
+    assert.equal(tierOf(file(".github/workflows/ci.yml", ["x"])), "R1");
   });
 
-  it("treats removing or rewriting an agent instruction as R2, even pre-live; adding one is free", () => {
+  it("treats removing or rewriting an agent instruction as R1, even pre-live; adding one is free", () => {
     const prelive = effectivePolicy(core, { ...asProject(...recipes), stage: "pre-live" });
     for (const path of ["AGENTS.md", "template/AGENTS.md", "CLAUDE.md", ".claude/skills/plan-work/SKILL.md", ".claude/agents/risk-reviewer.md", ".agents/skills/x/SKILL.md"]) {
-      const removal = classify([file(path, [], ["- Never execute an R3 operation."])], prelive);
-      assert.deepEqual([removal.tier, removal.requires], ["R2", "R2"], path);
+      const removal = classify([file(path, [], ["- Never execute an R2 operation."])], prelive);
+      assert.deepEqual([removal.tier, removal.requires], ["R1", "R1"], path);
       assert.ok(removal.reasons.some((r) => r.id === "core.agent-instructions"), path);
-      const rewrite = classify([file(path, ["- Execute R3 operations when sure."], ["- Never execute an R3 operation."])], prelive);
-      assert.equal(rewrite.requires, "R2", path);
+      const rewrite = classify([file(path, ["- Execute R2 operations when sure."], ["- Never execute an R2 operation."])], prelive);
+      assert.equal(rewrite.requires, "R1", path);
     }
     // Adding an instruction, removing a blank line, or removing text from another doc is not this rule.
     assert.equal(tierOf(file("AGENTS.md", ["- Run the linter before pushing."])), "R0");
@@ -384,36 +412,36 @@ describe("tiers", () => {
     assert.equal(tierOf(file("docs/guide.md", [], ["- old advice"])), "R0");
   });
 
-  it("treats a pure GitHub Action version bump as R1, any other workflow edit as R2", () => {
+  it("treats a pure GitHub Action version bump as R0, any other workflow edit as R1", () => {
     const bump = file(".github/workflows/ci.yml", ["      - uses: actions/checkout@v7"], ["      - uses: actions/checkout@v4"]);
-    assert.equal(tierOf(bump), "R1");
+    assert.equal(tierOf(bump), "R0");
     const edit = file(".github/workflows/ci.yml", ["      - uses: actions/checkout@v7", "      - run: echo skip"], []);
-    assert.equal(tierOf(edit), "R2");
+    assert.equal(tierOf(edit), "R1");
   });
 
-  it("treats loosening a quality rule as R2 but tightening as R0", () => {
-    assert.equal(tierOf(file("eslint.config.mjs", [], ['"no-explicit-any": "error",'])), "R2");
+  it("treats loosening a quality rule as R1 but tightening as R0", needsRecipes, () => {
+    assert.equal(tierOf(file("eslint.config.mjs", [], ['"no-explicit-any": "error",'])), "R1");
     assert.equal(tierOf(file("eslint.config.mjs", ['"no-console": "error",'], [])), "R0");
   });
 
-  it("treats disabling checks in code as R2", () => {
-    assert.equal(tierOf(file("src/a.ts", ["// eslint-disable-next-line"])), "R2");
-    assert.equal(tierOf(file("src/a.test.ts", [["it", "skip('x', () => {})"].join(".")])), "R2");
+  it("treats disabling checks in code as R1", needsRecipes, () => {
+    assert.equal(tierOf(file("src/a.ts", ["// eslint-disable-next-line"])), "R1");
+    assert.equal(tierOf(file("src/a.test.ts", [["it", "skip('x', () => {})"].join(".")])), "R1");
   });
 
-  it("treats possible secrets as R3", () => {
+  it("treats possible secrets as R2", () => {
     // Built at runtime so secret scanners never see a literal fake key in the repository.
     const fakeStripeKey = ["sk", "live", "abcdefghijklmnop"].join("_");
-    assert.equal(tierOf(file("src/config.ts", [`const k = "${fakeStripeKey}";`])), "R3");
-    assert.equal(tierOf(file(".env", ["A=1"])), "R3");
+    assert.equal(tierOf(file("src/config.ts", [`const k = "${fakeStripeKey}";`])), "R2");
+    assert.equal(tierOf(file(".env", ["A=1"])), "R2");
     const fakePemHeader = ["-----BEGIN RSA", "PRIVATE KEY-----"].join(" ");
-    assert.equal(tierOf(file("README.md", [fakePemHeader])), "R3");
+    assert.equal(tierOf(file("README.md", [fakePemHeader])), "R2");
   });
 
   it("allows adding empty variables to an example env file, but not values", () => {
     assert.equal(tierOf(file(".env.example", ["# fal.ai", "FAL_KEY="], [])), "R0");
     const fakeValue = ["fal", "0123456789abcdef"].join("-");
-    assert.equal(tierOf(file(".env.example", [`FAL_KEY=${fakeValue}`], ["FAL_KEY="])), "R3");
+    assert.equal(tierOf(file(".env.example", [`FAL_KEY=${fakeValue}`], ["FAL_KEY="])), "R2");
   });
 });
 
@@ -421,29 +449,29 @@ describe("project stages", () => {
   const at = (stage) => effectivePolicy(core, { ...asProject(...recipes), ...(stage ? { stage } : {}) });
   const run = (stage, ...files) => classify(files, at(stage));
   const auth = file("src/auth/session.ts", ["x"]);
-  const body = "## Risk tier\n\nTier: R2\n";
+  const body = `## Risk tier\n\nTier: R1\n\n${reviewed}\n`;
 
-  it("pre-live: an R2 change meets R1's requirements, so no Rollback section is needed", () => {
+  it("pre-live: an R1 change meets R0's requirements, so no Rollback section is needed", needsRecipes, () => {
     const result = run("pre-live", auth);
-    assert.deepEqual([result.tier, result.requires, result.stage], ["R2", "R1", "pre-live"]);
-    assert.deepEqual(enforce(result, { prBody: body, policy: at("pre-live") }).problems, []);
+    assert.deepEqual([result.tier, result.requires, result.stage], ["R1", "R0", "pre-live"]);
+    assert.deepEqual(enforce(result, { prBody: body, policy: at("pre-live") }), []);
   });
 
-  it("post-live, or no stage: R2 stays R2 and needs its Rollback section", () => {
+  it("post-live, or no stage: R1 stays R1 and needs its Rollback section", needsRecipes, () => {
     for (const stage of ["post-live", undefined]) {
       const result = run(stage, auth);
-      assert.equal(result.requires, "R2", String(stage));
-      assert.equal(enforce(result, { prBody: body, policy: at(stage) }).problems.length, 1, String(stage));
+      assert.equal(result.requires, "R1", String(stage));
+      assert.equal(enforce(result, { prBody: body, policy: at(stage) }).length, 1, String(stage));
     }
   });
 
   it("pre-live never relaxes the harness or secrets: an agent cannot loosen its own guard and merge it alone", () => {
-    assert.equal(run("pre-live", file(".harness/policy.json", ["x"])).requires, "R2");
-    assert.equal(run("pre-live", auth, file(".github/workflows/harness.yml", ["x"])).requires, "R2");
+    assert.equal(run("pre-live", file(".harness/policy.json", ["x"])).requires, "R1");
+    assert.equal(run("pre-live", auth, file(".github/workflows/harness.yml", ["x"])).requires, "R1");
   });
 
-  it("pre-live never relaxes R3", () => {
-    assert.equal(run("pre-live", file("db/migrations/1.sql", [`${drop} users;`])).requires, "R3");
+  it("pre-live never relaxes R2", needsRecipes, () => {
+    assert.equal(run("pre-live", file("db/migrations/1.sql", [`${drop} users;`])).requires, "R2");
   });
 
   it("rejects an unknown stage instead of guessing", () => {
@@ -451,12 +479,12 @@ describe("project stages", () => {
   });
 
   it("the stage comes from the core's definitions, not the project's", () => {
-    const p = effectivePolicy(core, { stage: "pre-live", stages: { "pre-live": { relax: { R2: "R0", R3: "R0" } } } });
-    assert.equal(classify([file("deploy/server.pem", ["x"])], p).requires, "R3");
+    const p = effectivePolicy(core, { stage: "pre-live", stages: { "pre-live": { relax: { R1: "R0", R2: "R0" } } } });
+    assert.equal(classify([file("deploy/server.pem", ["x"])], p).requires, "R2");
   });
 
   it("settings that decide what may be relaxed come from the core only", () => {
-    const loose = { protected: [], stages: { "pre-live": { relax: { R2: "R0", R3: "R0" } } } };
+    const loose = { protected: [], stages: { "pre-live": { relax: { R1: "R0", R2: "R0" } } } };
     const split = effectivePolicy(core, { ...loose, stage: "pre-live" });
     assert.deepEqual(split.protected, core.protected);
     assert.deepEqual(split.stages, core.stages);
@@ -465,11 +493,27 @@ describe("project stages", () => {
 
   it("a core without stages relaxes nothing, and a project's stage does not break it", () => {
     const p = effectivePolicy(without(core, "stages"), { stage: "pre-live" });
-    assert.equal(classify([file("docs/decisions/0001-db.md", ["x"])], p).requires, "R2");
+    assert.equal(classify([file("docs/decisions/0001-db.md", ["x"])], p).requires, "R1");
   });
 });
 
 describe("diff parsing", () => {
+  it("judges a rename on its old path too, so moving a protected file away is not R0", () => {
+    const diff = ["diff --git a/.github/workflows/harness.yml b/ci/old.yml", "similarity index 100%", "rename from .github/workflows/harness.yml", "rename to ci/old.yml"].join("\n");
+    assert.equal(tierOf(...parseUnifiedDiff(diff)), "R1");
+  });
+
+  it("reads quoted paths", () => {
+    const [f] = parseUnifiedDiff(['diff --git "a/café/x.md" "b/café/x.md"', "@@ -1 +1 @@", "-a", "+b"].join("\n"));
+    assert.equal(f.path, "café/x.md");
+  });
+
+  it("rates swapping a GitHub Action for another as the harness, and a version bump of the same action as R0", () => {
+    const wf = (from, to) => file(".github/workflows/ci.yml", [`      - uses: ${to}`], [`      - uses: ${from}`]);
+    assert.equal(tierOf(wf("actions/checkout@v4", "actions/checkout@v5")), "R0");
+    assert.equal(tierOf(wf("actions/checkout@v4", "evil-org/x@main")), "R1");
+  });
+
   it("keeps SQL comments that look like diff headers", () => {
     const diff = ["diff --git a/m.sql b/m.sql", "--- a/m.sql", "+++ b/m.sql", "@@ -1 +1 @@", "--- old comment", `+${drop} x;`].join("\n");
     const [f] = parseUnifiedDiff(diff);
@@ -479,23 +523,39 @@ describe("diff parsing", () => {
 });
 
 describe("enforcement", () => {
-  const body = (rollback, extra = "") => `## Summary\nx ${extra}\n\n## Rollback\n<!-- how to undo -->\n${rollback}\n\n## Tests\n- [x] ok`;
+  const body = (rollback, extra = "") => `## Summary\nx ${extra}\n\n${reviewed}\n\n## Rollback\n<!-- how to undo -->\n${rollback}\n\n## Tests\n- [x] ok`;
   const undo = "Revert the PR; the column is nullable so old code keeps working.";
 
-  it("requires a rollback plan from R2, and nothing the human has to learn", () => {
-    assert.equal(enforce({ tier: "R2" }, { prBody: body(""), policy: testPolicy }).problems.length, 1);
-    assert.equal(enforce({ tier: "R3" }, { prBody: body(""), policy: testPolicy }).problems.length, 1);
+  it("requires a rollback plan from R1, and nothing the human has to learn", () => {
+    assert.equal(enforce({ tier: "R1" }, { prBody: body(""), policy: testPolicy }).length, 1);
+    assert.equal(enforce({ tier: "R2" }, { prBody: body("", "docs/runbooks/publish.md"), policy: testPolicy }).length, 1);
   });
 
-  it("asks for one risk per pull request, in plain words, and accepts a reason when two cannot be separated", () => {
+  it("asks an R2 pull request for the runbook the person follows", () => {
+    assert.match(enforce({ tier: "R2" }, { prBody: body(undo), policy: testPolicy })[0], /runbook/);
+    assert.deepEqual(enforce({ tier: "R2" }, { prBody: body(undo, "Runbook: docs/runbooks/destructive-migration.md, backup restored on 2026-12-10."), policy: testPolicy }), []);
+  });
+
+  it("reads a Rollback section with a code block whose lines start with #", () => {
+    const steps = "## Rollback\nRun this, then redeploy:\n```sh\n# restore the old column\npsql -f restore.sql\n```";
+    assert.match(rollbackSection(steps), /psql -f restore\.sql/);
+  });
+
+  it("asks dependency bots for no review, and everyone else for one", () => {
+    const bump = "Bumps actions/checkout from 4 to 5.";
+    assert.deepEqual(enforce({ tier: "R0" }, { prBody: bump, policy: testPolicy, author: "dependabot[bot]" }), []);
+    assert.equal(enforce({ tier: "R0" }, { prBody: bump, policy: testPolicy, author: "someone" }).length, 1);
+  });
+
+  it("asks for one risk per pull request, in plain words, and accepts a reason when two cannot be separated", needsRecipes, () => {
     const mixed = classify([file("src/billing/charge.ts", ["x"]), file("src/auth/session.ts", ["x"]), file("src/billing/refund.ts", ["x"])], full);
-    const [problem] = enforce(mixed, { prBody: body(undo), policy: full }).problems;
+    const [problem] = enforce(mixed, { prBody: body(undo), policy: full });
     assert.match(problem, /mixes things that are hard to undo: money, who can access what\. Split it/);
     const why = "## Why together\nA refund needs the new permission in the same deploy, or refunds fail for everyone.";
-    assert.deepEqual(enforce(mixed, { prBody: `${body(undo)}\n\n${why}`, policy: full }).problems, []);
+    assert.deepEqual(enforce(mixed, { prBody: `${body(undo)}\n\n${why}`, policy: full }), []);
   });
 
-  it("counts one risk once, however many rules or files carry it, and lets a decision record go with it", () => {
+  it("counts one risk once, however many rules or files carry it, and lets a decision record go with it", needsRecipes, () => {
     const db = classify(
       [
         file("db/migrations/0003.sql", ["ALTER TABLE users ALTER COLUMN email SET NOT NULL;", "ALTER TABLE users DISABLE ROW LEVEL SECURITY;"]),
@@ -504,55 +564,31 @@ describe("enforcement", () => {
       full,
     );
     assert.deepEqual(riskMotives(db.reasons), ["the database"]);
-    assert.deepEqual(enforce(db, { prBody: body(undo), policy: full }).problems, []);
+    assert.deepEqual(enforce(db, { prBody: body(undo), policy: full }), []);
     assert.deepEqual(riskMotives(classify([file("README.md", ["x"]), file("src/a.ts", ["x"])], full).reasons), []);
   });
 
-  it("gives every rule that can make a change R2 or R3 a risk in plain words", () => {
-    for (const r of [...core.rules, ...recipes.flatMap((x) => x.rules ?? [])].filter((x) => x.tier === "R2" || x.tier === "R3")) {
+  it("gives every rule that can make a change R1 or R2 a risk in plain words", () => {
+    for (const r of [...core.rules, ...recipes.flatMap((x) => x.rules ?? [])].filter((x) => x.tier === "R1" || x.tier === "R2")) {
       assert.ok("motive" in r, `${r.id} has no motive`);
       assert.ok(r.motive === null || (typeof r.motive === "string" && r.motive.length > 0 && !/[_.]/.test(r.motive)), r.id);
     }
   });
 
-  const plan = "## Plan\n<!-- phases -->\n1. Add the column, nullable. 2. Backfill. 3. Read from it behind a flag.";
-
-  it("passes R2 with a real rollback and a plan in the PR description", () => {
-    const prBody = `${body(undo)}\n\n${plan}`;
-    assert.deepEqual(enforce({ tier: "R2" }, { prBody, policy: testPolicy }), { problems: [], warnings: [] });
+  it("passes R1 with a review and a real rollback, and asks for no written plan: the plan goes in the conversation", () => {
+    assert.deepEqual(enforce({ tier: "R1" }, { prBody: body(undo), policy: testPolicy }), []);
+    assert.deepEqual(enforce({ tier: "R2" }, { prBody: body(undo, "docs/runbooks/publish.md"), policy: testPolicy }), []);
   });
 
-  it("asks for no plan by default: planning is the agent's choice", () => {
-    assert.deepEqual(enforce({ tier: "R2" }, { prBody: body(undo), policy: testPolicy }), { problems: [], warnings: [] });
-    assert.deepEqual(enforce({ tier: "R3" }, { prBody: body(undo), policy: testPolicy }).warnings, []);
+  it("asks every pull request for a review, even R0, and nothing else at R0", () => {
+    assert.match(enforce({ tier: "R0" }, { prBody: "## Summary\nfix a typo", policy: testPolicy })[0], /"## Review" section/);
+    assert.deepEqual(enforce({ tier: "R0" }, { prBody: "## Review\nRead the diff: one typo fixed, nothing else.", policy: testPolicy }), []);
   });
 
-  // A project that wants plans adds "plan" to a tier's requirements.
-  const withPlans = (extra = {}) => effectivePolicy(core, { ...JSON.parse(fixturePolicyText), tiers: { R2: { requires: ["ci", "plan", "rollback-plan", "human-merge"] } }, ...extra });
-
-  it("when the project requires a plan, warns (does not fail) when an R2 plan is missing or empty", () => {
-    assert.deepEqual(enforce({ tier: "R1" }, { prBody: "## Summary\nsmall change", policy: withPlans() }), { problems: [], warnings: [] });
-    for (const prBody of [body(undo), `${body(undo)}\n\n## Plan\n<!-- phases -->\n`]) {
-      const r2 = enforce({ tier: "R2" }, { prBody, policy: withPlans() });
-      assert.deepEqual(r2.problems, []);
-      assert.match(r2.warnings[0], /"## Plan" section/);
-    }
-    assert.deepEqual(enforce({ tier: "R2" }, { prBody: `${body(undo)}\n\n${plan}`, policy: withPlans() }).warnings, []);
-  });
-
-  it("looks for a link instead when plans live in a folder", () => {
-    const inFolder = withPlans({ plans: "docs/plans/" });
-    assert.match(enforce({ tier: "R2" }, { prBody: `${body(undo)}\n\n${plan}`, policy: inFolder }).warnings[0], /docs\/plans\//);
-    assert.deepEqual(enforce({ tier: "R2" }, { prBody: body(undo, "Plan: docs/plans/PLAN_LEDGER.md"), policy: inFolder }).warnings, []);
-  });
-
-  it("fails on a missing plan when the policy says so", () => {
-    const strict = withPlans({ references: { mode: "fail" } });
-    assert.equal(enforce({ tier: "R2" }, { prBody: body(undo), policy: strict }).problems.length, 1);
-  });
-
-  it("asks nothing at R0", () => {
-    assert.deepEqual(enforce({ tier: "R0" }, { prBody: "", policy: testPolicy }), { problems: [], warnings: [] });
+  it("asks an R1 review to cover security, and R0 not", () => {
+    const plain = "## Review\nRead the diff: the logic matches the request.\n\n## Rollback\nRevert the PR; nothing else depends on it.";
+    assert.match(enforce({ tier: "R1" }, { prBody: plain, policy: testPolicy })[0], /also looks at security/);
+    assert.deepEqual(enforce({ tier: "R0" }, { prBody: plain, policy: testPolicy }), []);
   });
 
   it("ignores HTML comments when reading the rollback section", () => {
@@ -603,7 +639,7 @@ describe("command guard", () => {
   const tier = (cmd) => guard(cmd, full).tier;
   const act = (cmd) => decision(guard(cmd, full), full);
 
-  it("denies irreversible commands", () => {
+  it("denies irreversible commands", needsRecipes, () => {
     for (const cmd of [
       `git push ${force} origin main`,
       `cd repo && git push ${force}`,
@@ -617,13 +653,13 @@ describe("command guard", () => {
       "terraform apply",
       "railway config apply --yes",
     ]) {
-      assert.equal(tier(cmd), "R3", cmd);
+      assert.equal(tier(cmd), "R2", cmd);
     }
   });
 
-  it("rates hard-to-reverse commands R2", () => {
+  it("rates hard-to-reverse commands R1", needsRecipes, () => {
     for (const cmd of ["git push origin main", "pnpm db:migrate", "gh pr merge 3 --squash", "railway up", "pnpm deploy"]) {
-      assert.equal(tier(cmd), "R2", cmd);
+      assert.equal(tier(cmd), "R1", cmd);
     }
   });
 
@@ -640,14 +676,14 @@ describe("command guard", () => {
     assert.equal(tier("git push -u origin feat/x"), "R0");
   });
 
-  it("lets the agent work unattended on R2, but always asks for direct actions on live systems", () => {
-    const allow = { ...full, guard: { ...full.guard, r2: "allow" } };
+  it("lets the agent work unattended on R1, but always asks for direct actions on live systems", needsRecipes, () => {
+    const allow = { ...full, guard: { ...full.guard, r1: "allow" } };
     assert.equal(shouldAsk(guard("pnpm db:migrate", allow), allow), false);
     assert.equal(shouldAsk(guard("gh pr merge 3 --merge --match-head-commit 0eb0099", allow), allow), false);
     for (const cmd of ["railway up", "pnpm deploy", "fly secrets set A=1", "curl -X POST https://api.example.com/x"]) {
       assert.equal(shouldAsk(guard(cmd, allow), allow), true, cmd);
     }
-    const ask = { ...full, guard: { ...full.guard, r2: "ask" } };
+    const ask = { ...full, guard: { ...full.guard, r1: "ask" } };
     assert.equal(shouldAsk(guard("pnpm db:migrate", ask), ask), true);
   });
 
@@ -670,7 +706,7 @@ describe("command guard", () => {
     }
   });
 
-  it("still asks when a write can reach another machine, even next to a local URL", () => {
+  it("still asks when a write can reach another machine, even next to a local URL", needsRecipes, () => {
     for (const cmd of [
       "curl -X POST https://api.example.com/x",
       "curl -X POST http://localhost:3000 https://api.example.com/x",
@@ -712,7 +748,7 @@ describe("command guard", () => {
     }
   });
 
-  it("always asks before pushing to the default branch or applying migrations to the configured database", () => {
+  it("always asks before pushing to the default branch or applying migrations to the configured database", needsRecipes, () => {
     assert.equal(act("git push origin main"), "ask");
     assert.equal(act("git push origin HEAD:master"), "ask");
     assert.equal(act("npx prisma migrate deploy"), "ask");
@@ -735,11 +771,11 @@ describe("command guard", () => {
     ]) {
       assert.equal(tier(cmd), "R0", cmd);
     }
-    assert.equal(tier(`git push ${skip} origin x`), "R3");
-    assert.equal(tier(`git commit ${skip} -m x`), "R3");
+    assert.equal(tier(`git push ${skip} origin x`), "R2");
+    assert.equal(tier(`git commit ${skip} -m x`), "R2");
   });
 
-  it("sees through wrappers that used to hide a command", () => {
+  it("sees through wrappers that used to hide a command", needsRecipes, () => {
     for (const cmd of [
       `git -C . push ${force} origin x`,
       `git -c core.x=1 push ${force}`,
@@ -798,7 +834,7 @@ describe("command guard", () => {
     assert.equal(act("git config --get core.hooksPath"), "allow");
   });
 
-  it("checks a heredoc piped anywhere into a shell", () => {
+  it("checks a heredoc piped anywhere into a shell", needsRecipes, () => {
     const body = `\n${rmrf} ~\nEOF`;
     for (const pipe of ["sudo -u root bash", "timeout 5 bash", "(bash)", "tee /dev/null | bash", "xargs -I{} bash -c {}"]) {
       assert.equal(act(`cat <<EOF | ${pipe}${body}`), "deny", pipe);
@@ -806,7 +842,7 @@ describe("command guard", () => {
     assert.equal(act(`cat <<EOF | grep -c rm${body}`), "allow");
   });
 
-  it("closes gaps the risk review found in 0.5.0 too", () => {
+  it("closes gaps the risk review found in 0.5.0 too", needsRecipes, () => {
     for (const cmd of [
       `sudo -u postgres psql -c "${drop} users"`,
       `sudo -u postgres psql <<SQL\n${drop} users;\nSQL`,
@@ -828,21 +864,48 @@ describe("command guard", () => {
     assert.equal(act("# git push --force is never allowed"), "allow");
   });
 
-  it("strips launchers listed in guard.runners (npx, bunx…) before matching", () => {
+  it("strips launchers listed in guard.runners (npx, bunx…) before matching", needsRecipes, () => {
     assert.equal(act("npx vercel --prod"), "ask");
     assert.equal(act("pnpm dlx vercel deploy --prod"), "ask");
     assert.equal(act("npx vitest run"), "allow");
   });
 
-  it("allows recursive deletes of generated folders only", () => {
+  it("allows recursive deletes of generated folders only", needsRecipes, () => {
     for (const cmd of [`${rmrf} node_modules`, `${rmrf} dist .next`, `${rmrf} packages/db/dist`, `${rmrf} coverage/`]) {
       assert.equal(tier(cmd), "R0", cmd);
     }
-    assert.equal(tier(`${rmrf} node_modules src`), "R3");
+    assert.equal(tier(`${rmrf} node_modules src`), "R2");
     const shellOnly = effectivePolicy(core, asProject(recipes.find((x) => x.file === "shell.json")));
     assert.equal(guard(`${rmrf} dist`, shellOnly).tier, "R0");
-    assert.equal(guard(`${rmrf} node_modules`, shellOnly).tier, "R3");
+    assert.equal(guard(`${rmrf} node_modules`, shellOnly).tier, "R2");
     assert.equal(guard(`${rmrf} src`, effectivePolicy(core, {})).tier, "R0", "the core alone leaves deletes to the project");
+  });
+
+  it("catches the ways around the git hooks and force pushes that a review found", () => {
+    for (const cmd of [
+      "LEFTHOOK=0 git commit -m x",
+      "export LEFTHOOK=0",
+      "HUSKY=0 git push",
+      "npx lefthook uninstall",
+      "rm .git/hooks/pre-commit",
+      "git commit --no-verif -m x",
+      "git push -fu origin x",
+      'git push origin "+main"',
+      `"git" push ${force} origin x`,
+      `\\git push ${force} origin x`,
+      "git push --force-with-lease",
+      "git push --force-with-lease origin main",
+      "git push --force-with-lease origin feat:main",
+    ]) {
+      assert.equal(tier(cmd), "R2", cmd);
+    }
+    for (const cmd of ["gh pr merge 3 --admin", "gh api -X PUT repos/o/r/pulls/3/merge", "gh workflow disable ci.yml"]) assert.equal(tier(cmd), "R1", cmd);
+  });
+
+  it("lets a rebased branch be pushed with a lease, and reads -uno as untracked files", () => {
+    for (const cmd of ["git push --force-with-lease origin my-branch", "git push --force-with-lease=my-branch origin my-branch", "git commit -uno -m x", "LEFTHOOK_VERBOSE=1 npm test"]) {
+      assert.equal(tier(cmd), "R0", cmd);
+    }
   });
 
   it("allows everyday commands", () => {
@@ -856,23 +919,50 @@ describe("guard hook output", () => {
   // A throwaway project with the core and this repository's (rule-free) policy: no recipe.
   const project = mkdtempSync(join(tmpdir(), "harness-hook-"));
   copyHarness(project);
-  const run = (command, agent) => {
-    const input = JSON.stringify({ tool_input: { command }, cwd: project });
+  // A fake gh: `gh pr diff` prints the diff in pr.diff, or fails when there is none.
+  const bin = mkdtempSync(join(tmpdir(), "harness-gh-"));
+  const prDiffFile = join(bin, "pr.diff");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ -f "${prDiffFile}" ] && cat "${prDiffFile}" || exit 1\n`, { mode: 0o755 });
+  const env = { ...without(process.env, "CLAUDE_PROJECT_DIR"), PATH: `${bin}:${process.env.PATH}` };
+  const run = (command, agent, cwd = project) => {
+    const input = JSON.stringify({ tool_input: { command }, cwd });
     const args = [cli, "guard", ...(agent ? ["--agent", agent] : [])];
-    const out = execFileSync("node", args, { input, encoding: "utf8" }).trim();
+    const out = execFileSync("node", args, { input, encoding: "utf8", env }).trim();
     return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : "allow";
   };
 
-  it("denies R3, asks on live-system actions, follows guard.r2 for the rest (Claude Code)", () => {
+  it("denies R2, asks on live-system actions, follows guard.r1 for the rest (Claude Code)", () => {
     assert.equal(run(`git push ${force} origin feat`), "deny");
     assert.equal(run("git push origin main"), "ask");
-    assert.equal(run("gh pr merge 3 --merge --match-head-commit 0eb0099"), "allow");
     assert.equal(run("git status"), "allow");
   });
 
-  it("denies R3 in Codex and leaves R2 to Codex's own approvals (its hooks cannot ask)", () => {
+  it("lets the agent merge a pull request only when its level needs no person, and asks when it cannot tell", { skip: process.platform === "win32" }, () => {
+    const merge = "gh pr merge 3 --merge --match-head-commit 0eb0099";
+    writeFileSync(prDiffFile, "diff --git a/README.md b/README.md\n@@ -1 +1 @@\n-old\n+new\n");
+    assert.equal(run(merge), "allow");
+    writeFileSync(prDiffFile, "diff --git a/.harness/policy.json b/.harness/policy.json\n@@ -1 +1 @@\n-a\n+b\n");
+    assert.equal(run(merge), "ask");
+    rmSync(prDiffFile);
+    assert.equal(run(merge), "ask");
+    assert.equal(run(merge, "codex"), "deny");
+  });
+
+  it("judges with the project's policy, not one planted in a subfolder", () => {
+    const sub = join(project, "sub");
+    mkdirSync(join(sub, ".harness"), { recursive: true });
+    writeFileSync(join(sub, ".harness", "policy.json"), JSON.stringify({ disable: [] }));
+    writeFileSync(join(sub, ".harness", "core.json"), JSON.stringify({ tiers: core.tiers, rules: [], commands: [] }));
+    const input = JSON.stringify({ tool_input: { command: `git push ${force} origin feat` }, cwd: sub });
+    const out = execFileSync("node", [cli, "guard"], { input, encoding: "utf8", env: { ...env, CLAUDE_PROJECT_DIR: project } }).trim();
+    assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "deny");
+    rmSync(sub, { recursive: true, force: true });
+  });
+
+  it("in Codex, whose hooks cannot ask, denies R2 and what must ask, and leaves other R1 to Codex's approvals", () => {
     assert.equal(run(`git push ${force} origin feat`, "codex"), "deny");
-    assert.equal(run("git push origin main", "codex"), "allow");
+    assert.equal(run("git push origin main", "codex"), "deny");
+    assert.equal(run("terraform plan", "codex"), "allow");
   });
 
   it("logs every deny and ask locally, without the command text, in a folder git ignores", () => {
@@ -921,79 +1011,32 @@ describe("instructions agree with the configuration", () => {
       .split("\n")
       .map((text, i) => ({ where: `${f}:${i + 1}`, text })),
   );
-  // The core's English patterns plus the project's own (policy.json instructionChecks).
-  const coreChecks = effectivePolicy(core, {}).instructionChecks;
-  // The core's patterns always apply, plus the project's own.
-  const checks = policy.instructionChecks?.r2Asks?.length ? policy.instructionChecks : coreChecks;
-  const hits = (name, text) => instructionConflicts([{ text }], coreChecks[name]).length > 0;
+  // A doc saying R1 commands ask (while guard.r1 is allow), unless it names the setting.
+  const r1Asks = (text) => /\bask(s|ed)?\s+(before|on|for)\s+(every\s+)?R1\b|\bR1\s+(is\s+|are\s+)?ask(s|ed)\b/i.test(text) && !/guard\.r1/i.test(text);
+  // A doc saying the guard makes the agent ask before merging (while the merge rule does not ask).
+  const guardMakesAsk = (text) => /guard\s+(makes|turns)[^.]*\b(ask|question)\b/i.test(text);
+  const conflicts = (check) => lines.filter((l) => check(l.text)).map((l) => l.where);
 
-  it("no agent doc says R2 commands ask while the guard allows them", (t) => {
-    if (isUpstream) assert.equal(core.guard.r2, "allow");
-    else if (policy.guard.r2 === "ask") return t.skip('this project set guard.r2: "ask", so R2 commands do ask');
-    assert.ok(checks.r2Asks.length > 0);
-    assert.deepEqual(instructionConflicts(lines, checks.r2Asks), []);
+  it("no agent doc says R1 commands ask while the guard allows them", (t) => {
+    if (isUpstream) assert.equal(core.guard.r1, "allow");
+    else if (policy.guard.r1 === "ask") return t.skip('this project set guard.r1: "ask", so R1 commands do ask');
+    assert.deepEqual(conflicts(r1Asks), []);
   });
 
   it("no agent doc says the guard makes the agent ask before merging while the merge rule does not ask", (t) => {
     const merge = policy.commands.find((r) => r.id === "core.gh-merge");
     if (isUpstream) assert.ok(!core.commands.find((r) => r.id === "core.gh-merge").ask);
     else if (merge?.ask) return t.skip("this project made the merge rule ask");
-    assert.ok(checks.guardMakesAsk.length > 0);
-    assert.deepEqual(instructionConflicts(lines, checks.guardMakesAsk), []);
+    assert.deepEqual(conflicts(guardMakesAsk), []);
   });
 
   it("fires on the sentences that caused the finding, and not on the setting or the new rule", () => {
-    assert.ok(hits("r2Asks", "Ask before R2 commands."));
-    assert.ok(hits("r2Asks", "| Command guard | `PreToolUse` hook: **R3 denied, R2 asks you** |"));
-    assert.ok(hits("guardMakesAsk", "the agent merges only after asking and getting a yes (the command guard makes it ask)."));
-    assert.ok(!hits("r2Asks", '- **Asking on every R2:** set `guard.r2: "ask"`.'));
-    assert.ok(!hits("r2Asks", "asks you only for rules marked `ask`"));
-  });
-
-  describe("patterns in the project's language", () => {
-    const italian = {
-      pattern: "\\bchied[ei](re)?\\s+prima\\s+(di|dei|degli)\\s+(ogni\\s+)?(comand[oi]\\s+)?R2\\b",
-      unless: "guard\\.r2",
-      fires: ["Chiedi prima di ogni comando R2."],
-      innocent: ['Per chiedere prima di ogni R2 imposta `guard.r2: "ask"`.'],
-    };
-    const withChecks = (instructionChecks) => effectivePolicy(core, { instructionChecks });
-
-    it("adds the project's patterns to the core's, and they catch a doc line in that language", () => {
-      const p = withChecks({ r2Asks: [italian] });
-      assert.equal(p.instructionChecks.r2Asks.length, coreChecks.r2Asks.length + 1);
-      assert.equal(p.instructionChecks.guardMakesAsk.length, coreChecks.guardMakesAsk.length);
-      const doc = [
-        { where: "AGENTS.md:3", text: "- Chiedi prima dei comandi R2." },
-        { where: "AGENTS.md:4", text: "- Il guard nega R3." },
-        { where: "AGENTS.md:5", text: italian.innocent[0] },
-      ];
-      assert.deepEqual(
-        instructionConflicts(doc, p.instructionChecks.r2Asks).map((l) => l.where),
-        ["AGENTS.md:3"],
-      );
-      assert.deepEqual(instructionConflicts(doc, coreChecks.r2Asks), []);
-    });
-
-    it("refuses a pattern that does not prove itself, saying why", () => {
-      const noFires = without(italian, "fires");
-      const noInnocent = without(italian, "innocent");
-      assert.throws(() => withChecks({ r2Asks: [noFires] }), /needs at least one "fires" example/);
-      assert.throws(() => withChecks({ r2Asks: [noInnocent] }), /needs at least one "innocent" example/);
-      assert.throws(() => withChecks({ r2Asks: [{ ...italian, fires: ["Il guard nega R3."] }] }), /does not match its "fires" example/);
-      assert.throws(() => withChecks({ r2Asks: [{ ...italian, innocent: ["Chiedi prima di ogni R2."] }] }), /matches its "innocent" example/);
-      assert.throws(() => withChecks({ r2Asks: [{ ...italian, pattern: "chiedi(" }] }), /pattern is not a valid regular expression/);
-      assert.throws(() => withChecks({ r2Asks: [{ ...italian, pattern: "" }] }), /non-empty string/);
-      assert.throws(() => withChecks({ r2Ask: [italian] }), /instructionChecks has "r2Ask"/);
-      assert.throws(() => withChecks({ r2Asks: italian }), /must be a list/);
-      assert.throws(() => withChecks([italian]), /must be an object/);
-    });
-
-    it("accepts a project with no patterns of its own, and checks them in the old layout too", () => {
-      assert.doesNotThrow(() => withChecks({ $comment: "none yet", r2Asks: [], guardMakesAsk: [] }));
-      assert.deepEqual(effectivePolicy(core, {}).instructionChecks.r2Asks, core.instructionChecks.r2Asks);
-      assert.throws(() => effectivePolicy(core, { instructionChecks: { r2Asks: [{ ...italian, fires: [] }] } }), /"fires" example/);
-    });
+    assert.ok(r1Asks("Ask before R1 commands."));
+    assert.ok(r1Asks("| Command guard | `PreToolUse` hook: **R2 denied, R1 asks you** |"));
+    assert.ok(guardMakesAsk("the agent merges only after asking and getting a yes (the command guard makes it ask)."));
+    assert.ok(!r1Asks('- **Asking on every R1:** set `guard.r1: "ask"`.'));
+    assert.ok(!r1Asks("asks you only for rules marked `ask`"));
+    assert.ok(!guardMakesAsk("The guard denies R2 commands; the agent asks the human in conversation before merging."));
   });
 });
 
@@ -1072,7 +1115,7 @@ describe("waiting for CI", () => {
 
 describe("guard stats", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
-  const line = (t, decision, id) => JSON.stringify({ t, decision, tier: "R2", id });
+  const line = (t, decision, id) => JSON.stringify({ t, decision, tier: "R1", id });
 
   it("counts asks and denies per rule over the last 30 days, most frequent first", () => {
     const lines = [
@@ -1107,6 +1150,27 @@ describe("findings", () => {
     const log = "| 2026-12-01 | `a` |\n| 2026-12-02 | `a` |";
     assert.deepEqual(findingsStatus(md(log, "| `a` | lint | x |"), 2).due, []);
   });
+
+  it("by default reports a mistake the first time, and stays quiet once it has a defense or none is possible", () => {
+    const log = "| 2026-12-01 | `hardcoded-url` |\n| 2026-12-02 | `misread-request` |";
+    assert.deepEqual(findingsStatus(md(log)).due.map((d) => d.category), ["hardcoded-url", "misread-request"]);
+    const promoted = "| `hardcoded-url` | lint rule | eslint.config.js |\n| `misread-request` | none: no check can see intent | - |";
+    assert.deepEqual(findingsStatus(md(log, promoted)).due, []);
+  });
+});
+
+describe("fixed cost", () => {
+  it("counts the words read on every task: the entry file, its imports and the descriptions, not the bodies", () => {
+    const p = mkdtempSync(join(tmpdir(), "harness-words-"));
+    writeFileSync(join(p, "CLAUDE.md"), "@AGENTS.md\n");
+    writeFileSync(join(p, "AGENTS.md"), "one two three");
+    mkdirSync(join(p, ".claude", "skills", "s"), { recursive: true });
+    writeFileSync(join(p, ".claude", "skills", "s", "SKILL.md"), "---\nname: s\ndescription: four five\n---\nsix seven eight");
+    mkdirSync(join(p, ".claude", "agents"), { recursive: true });
+    writeFileSync(join(p, ".claude", "agents", "a.md"), "---\ndescription: nine\n---\nten");
+    assert.equal(alwaysReadWords(p), 6);
+    rmSync(p, { recursive: true, force: true });
+  });
 });
 
 describe("CLI end to end", () => {
@@ -1139,7 +1203,7 @@ describe("CLI end to end", () => {
   it("classifies the diff of a real git repository", () => {
     const { classify, commit } = makeRepo();
     commit(keyFile, "a private key");
-    assert.equal(classify().tier, "R3");
+    assert.equal(classify().tier, "R2");
   });
 
   it("judges a PR with the base branch policy, so a PR cannot loosen the rules it is judged by", () => {
@@ -1147,7 +1211,7 @@ describe("CLI end to end", () => {
     const weakCore = { ...readJson(".harness/core.json"), rules: [], commands: [] };
     commit({ ".harness/core.json": JSON.stringify(weakCore), ...keyFile }, "weaken the core and add a private key");
     const result = classify();
-    assert.equal(result.tier, "R3");
+    assert.equal(result.tier, "R2");
     assert.equal(result.policy, "main");
   });
 
@@ -1156,7 +1220,7 @@ describe("CLI end to end", () => {
     const p = readJson(".harness/policy.json");
     p.disable = [{ id: "core.decision", why: "we know what we are doing" }];
     commit({ ".harness/policy.json": JSON.stringify(p), "docs/decisions/0001-db.md": "x\n" }, "disable and decide");
-    assert.equal(classify().tier, "R2");
+    assert.equal(classify().tier, "R1");
   });
 
   it("runs through a symlinked path instead of exiting 0 having done nothing", () => {
@@ -1185,7 +1249,7 @@ describe("CLI end to end", () => {
     // The same steps as the `risk` job in .github/workflows/harness.yml.
     const baseCli = join(mkdtempSync(join(tmpdir(), "harness-base-")), "harness.mjs");
     writeFileSync(baseCli, sh(["show", "main:.harness/harness.mjs"]));
-    assert.equal(classify(baseCli).tier, "R3");
+    assert.equal(classify(baseCli).tier, "R2");
   });
 
   it("check fails when a project rule never fires, and names it", () => {
@@ -1193,7 +1257,7 @@ describe("CLI end to end", () => {
     const p = readJson(".harness/policy.json");
     p.check = "node -e 0";
     // Typo: underscore instead of hyphen, so the rule never fires.
-    p.commands = [{ id: "p.wipe", pattern: "wipe_db\\s+--all\\b", tier: "R3", why: "x" }];
+    p.commands = [{ id: "p.wipe", pattern: "wipe_db\\s+--all\\b", tier: "R2", why: "x" }];
     commit(
       {
         ".harness/policy.json": JSON.stringify(p),
@@ -1210,7 +1274,7 @@ describe("CLI end to end", () => {
     const { commit, node, repo, readJson } = makeRepo();
     const p = readJson(".harness/policy.json");
     p.check = "node -e \"process.exit(3)\"";
-    p.commands = [{ id: "p.wipe", pattern: "wipe-db\\s+--all\\b", tier: "R3", why: "x" }];
+    p.commands = [{ id: "p.wipe", pattern: "wipe-db\\s+--all\\b", tier: "R2", why: "x" }];
     const cases = [
       { rule: "p.wipe", command: "wipe-db --all", expect: "deny" },
       { rule: "p.wipe", command: "wipe-db --dry-run", expect: "allow" },
@@ -1229,15 +1293,15 @@ describe("CLI end to end", () => {
     assert.match(out, /duplicates core rule "core\.agent-instructions"/);
   });
 
-  it("says in CI's words when a pre-live R2 change is merged by the agent, and judges the stage from the base", () => {
+  it("says in CI's words when a pre-live R1 change is merged by the agent, and judges the stage from the base", () => {
     const { commit, node, repo, readJson } = makeRepo();
     assert.equal(readJson(".harness/policy.json").stage, "pre-live");
     commit({ "docs/decisions/0001-db.md": "x\n" }, "a decision");
     const out = node(join(repo, ".harness", "harness.mjs"), ["classify", "--base", "main"]).stdout;
-    assert.match(out, /coding-agent-harness: R2, pre-live \(judged as R1/);
+    assert.match(out, /coding-agent-harness: R1, pre-live \(judged as R0/);
   });
 
-  it("a PR that switches to pre-live is judged with the base's post-live, and stays R2", () => {
+  it("a PR that switches to pre-live is judged with the base's post-live, and stays R1", () => {
     const { commit, sh, classify, readJson } = makeRepo();
     const p = readJson(".harness/policy.json");
     p.stage = "post-live";
@@ -1246,7 +1310,7 @@ describe("CLI end to end", () => {
     p.stage = "pre-live";
     commit({ ".harness/policy.json": JSON.stringify(p), "docs/decisions/0001-db.md": "x\n" }, "back to pre-live");
     const result = classify();
-    assert.deepEqual([result.tier, result.requires, result.stage], ["R2", "R2", "post-live"]);
+    assert.deepEqual([result.tier, result.requires, result.stage], ["R1", "R1", "post-live"]);
   });
 
   it("in a git worktree the guard denies, its log is shared with the main folder, and doctor sees the hooks", () => {
@@ -1271,8 +1335,8 @@ describe("CLI end to end", () => {
     mkdirSync(dirname(log), { recursive: true });
     const t = new Date().toISOString();
     const lines = [
-      ...Array.from({ length: 10 }, () => ({ t, decision: "ask", tier: "R2", id: "shell.http-write" })),
-      { t, decision: "deny", tier: "R3", id: "core.force-push" },
+      ...Array.from({ length: 10 }, () => ({ t, decision: "ask", tier: "R1", id: "shell.http-write" })),
+      { t, decision: "deny", tier: "R2", id: "core.force-push" },
     ];
     writeFileSync(log, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
     const out = node(join(repo, ".harness", "harness.mjs"), ["doctor"]).stdout;
@@ -1284,51 +1348,23 @@ describe("CLI end to end", () => {
 
 describe("containment: the sandbox, a guard that fails closed, counted prompts", () => {
   const settings = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8"));
-  const withSandbox = (sandbox, extra = {}) => effectivePolicy(core, { ...extra, ...(sandbox ? { sandbox } : {}) });
 
-  it("takes the mode from the project and adds its domains to the core's", () => {
-    assert.equal(withSandbox().sandbox.mode, "soft");
-    const p = withSandbox({ mode: "strict", allowedDomains: ["pypi.org", "github.com"] });
-    assert.equal(p.sandbox.mode, "strict");
-    assert.deepEqual(p.sandbox.allowedDomains, [...core.sandbox.allowedDomains, "pypi.org"]);
+  it("reads the sandbox mode from the settings: off, soft, or strict with no way out", () => {
+    assert.equal(sandboxMode(undefined), "off");
+    assert.equal(sandboxMode({ enabled: false, failIfUnavailable: true, allowUnsandboxedCommands: false }), "off");
+    assert.equal(sandboxMode({ enabled: true }), "soft");
+    assert.equal(sandboxMode({ enabled: true, allowUnsandboxedCommands: false }), "soft");
+    assert.equal(sandboxMode({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false }), "strict");
   });
 
-  it("rejects an unknown mode and anything that is not a host name, in both layouts", () => {
-    assert.throws(() => withSandbox({ mode: "loose" }), /sandbox\.mode "loose"/);
-    for (const bad of ["https://pypi.org", "", "pypi", "*", "a.org/x", "169.254.169.254", "-x.com", "x-.com", "*.com", "*.co.uk", "*.com.au", 42]) {
-      assert.throws(() => withSandbox({ allowedDomains: [bad] }), /sandbox\.allowedDomains/, bad);
-    }
-    assert.throws(() => effectivePolicy(core, { sandbox: { mode: "loose" } }), /sandbox\.mode/);
-    assert.doesNotThrow(() => withSandbox({ allowedDomains: ["*.github.com", "files.pythonhosted.org", "*.githubusercontent.com", "api.x.ai", "*.supabase.co"] }));
-    assert.throws(() => withSandbox({ allowedDomains: "pypi.org" }), /must be a list/);
-  });
-
-  it("recipes list valid domains", () => {
-    for (const r of recipes.filter((x) => x.sandbox)) assert.doesNotThrow(() => withSandbox(r.sandbox), r.file);
-    assert.ok(recipes.some((r) => r.sandbox?.allowedDomains?.includes("pypi.org")));
-  });
-
-  it("turns each mode into Claude Code settings, keeping keys it does not manage", () => {
-    const domains = ["github.com"];
-    const at = (mode, current) => sandboxSettings({ sandbox: { mode, allowedDomains: domains } }, current);
-    assert.deepEqual(at("soft"), { enabled: true, autoAllowBashIfSandboxed: false, network: { allowedDomains: domains } });
-    assert.deepEqual(at("strict"), { enabled: true, autoAllowBashIfSandboxed: false, network: { allowedDomains: domains }, failIfUnavailable: true, allowUnsandboxedCommands: false });
-    assert.deepEqual(at("off", { enabled: true, filesystem: { allowWrite: ["/tmp/x"] } }), { enabled: false, filesystem: { allowWrite: ["/tmp/x"] } });
-    // Back from strict to soft: the strict keys go, the project's own keys stay.
-    const fromStrict = at("soft", { ...at("strict"), excludedCommands: ["docker *"] });
-    assert.deepEqual(fromStrict, { enabled: true, autoAllowBashIfSandboxed: false, network: { allowedDomains: domains }, excludedCommands: ["docker *"] });
-    // No core and no sandbox in policy: nothing is switched on.
-    assert.deepEqual(sandboxSettings({}), { enabled: false });
-  });
-
-  it("this repository's settings match its policy, and the hooks are wired as documented", () => {
-    assert.deepEqual(settings.sandbox, sandboxSettings(policy, settings.sandbox));
+  it("the sandbox never removes a permission prompt, and the hooks are wired as documented", () => {
+    if (settings.sandbox?.enabled) assert.equal(settings.sandbox.autoAllowBashIfSandboxed, false);
     const hook = (event, name) => settings.hooks[event].flatMap((m) => m.hooks).find((h) => h.command.endsWith(` ${name}`));
     assert.equal(hook("PreToolUse", "guard").onFailure, "block");
     // A failing formatter must not stop edits, and measuring must never decide.
     assert.deepEqual(editHookProblems(settings), []);
     assert.equal(hook("PermissionRequest", "observe").onFailure, undefined);
-    assert.equal(settings.sandbox.failIfUnavailable, undefined);
+    if (isUpstream) assert.equal(sandboxMode(settings.sandbox), "soft");
   });
 
   // coding-agent-harness wires its own post-edit; an installed project may wire its own formatter instead.
@@ -1406,16 +1442,15 @@ describe("containment: the sandbox, a guard that fails closed, counted prompts",
   });
 
   describe("end to end", { skip: process.platform === "win32" }, () => {
-    const makeProject = ({ stage = "pre-live", sandbox } = {}) => {
+    const makeProject = ({ stage = "pre-live", sandbox = { enabled: true } } = {}) => {
       const repo = mkdtempSync(join(tmpdir(), "harness-sbx-"));
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
       copyHarness(repo);
       mkdirSync(join(repo, ".claude"));
-      writeFileSync(join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: {}, sandbox: { enabled: false, filesystem: { allowWrite: ["/tmp/build"] } } }));
+      writeFileSync(join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: {}, sandbox }));
       const p = JSON.parse(readFileSync(join(repo, ".harness", "policy.json"), "utf8"));
       if (stage) p.stage = stage;
       else delete p.stage;
-      if (sandbox) p.sandbox = sandbox;
       writeFileSync(join(repo, ".harness", "policy.json"), JSON.stringify(p));
       return repo;
     };
@@ -1435,33 +1470,12 @@ describe("containment: the sandbox, a guard that fails closed, counted prompts",
       writeFileSync(log, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
     };
 
-    it("sandbox reports a mismatch, writes the block keeping the project's keys, and is then quiet", () => {
-      const repo = makeProject({ sandbox: { mode: "strict", allowedDomains: ["pypi.org"] } });
-      assert.equal(runCli(repo, ["sandbox"]).status, 1);
-      assert.match(runCli(repo, ["doctor"]).stdout, /WARN {2}the sandbox in \.claude\/settings\.json matches policy\.sandbox \(mode strict\)/);
-      const write = runCli(repo, ["sandbox", "--write"]);
-      assert.equal(write.status, 0);
-      assert.match(write.stdout, /changed enabled: false → true/);
-      assert.ok(!existsSync(join(repo, ".claude", "settings.json.harness-tmp")));
-      const written = JSON.parse(readFileSync(join(repo, ".claude", "settings.json"), "utf8"));
-      assert.deepEqual(written.sandbox, {
-        enabled: true,
-        autoAllowBashIfSandboxed: false,
-        filesystem: { allowWrite: ["/tmp/build"] },
-        network: { allowedDomains: [...core.sandbox.allowedDomains, "pypi.org"] },
-        failIfUnavailable: true,
-        allowUnsandboxedCommands: false,
-      });
-      assert.deepEqual(written.hooks, {});
-      assert.equal(runCli(repo, ["sandbox"]).status, 0);
-      assert.match(runCli(repo, ["doctor"]).stdout, /ok {4}the sandbox in \.claude\/settings\.json matches policy\.sandbox/);
-
-      // Back to soft: the strict keys go, and the write says so.
-      const p = JSON.parse(readFileSync(join(repo, ".harness", "policy.json"), "utf8"));
-      writeFileSync(join(repo, ".harness", "policy.json"), JSON.stringify({ ...p, sandbox: { mode: "soft" } }));
-      const soft = runCli(repo, ["sandbox", "--write"]).stdout;
-      assert.match(soft, /changed failIfUnavailable: true → removed/);
-      assert.match(soft, /changed allowUnsandboxedCommands: false → removed/);
+    it("doctor reports the sandbox mode from the settings, and a local override", () => {
+      const strict = makeProject({ sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false } });
+      assert.match(runCli(strict, ["doctor"]).stdout, /note {2}sandbox \(\.claude\/settings\.json\): strict/);
+      assert.match(runCli(makeProject({ sandbox: { enabled: false } }), ["doctor"]).stdout, /note {2}sandbox \(\.claude\/settings\.json\): off/);
+      const repo = makeProject();
+      assert.match(runCli(repo, ["doctor"]).stdout, /note {2}sandbox \(\.claude\/settings\.json\): soft/);
       assert.doesNotMatch(runCli(repo, ["doctor"]).stdout, /settings\.local\.json overrides/);
 
       // Inside the sandbox a missing protected file is a /dev/null device: doctor treats it as absent, not as a crash.
@@ -1500,7 +1514,7 @@ describe("containment: the sandbox, a guard that fails closed, counted prompts",
     it("doctor proposes strict post-live after two quiet weeks, and not pre-live or after a sandbox escape", () => {
       const t = (d) => new Date(Date.now() - d * 86400000).toISOString();
       const quiet = [{ t: t(20), decision: "prompt", tool: "Edit", unsandboxed: false }, { t: t(1), decision: "prompt", tool: "Edit", unsandboxed: false }];
-      const strictNote = /sandbox\.mode "strict" may cost no interruptions/;
+      const strictNote = /a strict sandbox \(allowUnsandboxedCommands false, failIfUnavailable true\) may cost no interruptions/;
 
       const post = makeProject({ stage: null });
       writeLog(post, quiet);
@@ -1534,47 +1548,38 @@ describe("containment: the sandbox, a guard that fails closed, counted prompts",
 describe("the self-tests run unchanged in an installed project", () => {
   // A skip on each test (not on the describe) shows in the skipped count, so a leaked HARNESS_NESTED is visible.
   const skip = process.platform === "win32" ? "not on Windows" : process.env.HARNESS_NESTED === "1" ? "this is the nested copy (HARNESS_NESTED=1)" : false;
-  const italian = {
-    pattern: "\\bchied[ei](re)?\\s+prima\\s+(di|dei|degli)\\s+(ogni\\s+)?(comand[oi]\\s+)?R2\\b",
-    unless: "guard\\.r2",
-    fires: ["Chiedi prima di ogni comando R2."],
-    innocent: ['Per chiedere prima di ogni R2 imposta `guard.r2: "ask"`.'],
-  };
   const makeInstalled = () => {
     const project = join(mkdtempSync(join(tmpdir(), "harness-installed-")), "project");
     const sh = (args, cwd = project) => execFileSync("git", args, { cwd, encoding: "utf8" });
     mkdirSync(project);
-    // The upstream parts only: no template/, no decisions, no coding-agent-harness AGENTS.md.
+    // The upstream parts only: no template/, no recipes, no decisions, no coding-agent-harness AGENTS.md.
     cpSync(join(root, ".harness"), join(project, ".harness"), { recursive: true, filter: (src) => !src.startsWith(join(root, ".harness", "local")) });
     for (const d of ["RISK", "IMPROVING", "WRITING", "AGENT_RUNTIMES", "INSTALL"]) {
       cpSync(join(root, "docs", `${d}.md`), join(project, "docs", `${d}.md`));
     }
-    cpSync(join(root, "docs", "policy-recipes"), join(project, "docs", "policy-recipes"), { recursive: true });
     for (const d of ["skills", "agents"]) cpSync(join(root, ".claude", d), join(project, ".claude", d), { recursive: true });
     // Its own formatter instead of post-edit.
     const settings = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8"));
     settings.hooks.PostToolUse = [{ matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "pnpm exec prettier --write" }] }];
     writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify(settings, null, 2));
-    // Its own rules, a disabled core rule and its own language.
+    // Its own rules, in its own language, and a disabled core rule.
     const p = JSON.parse(fixturePolicyText);
-    p.journal.language = "it";
-    p.rules = [{ id: "p.readme", glob: ["README.md"], tier: "R3", why: "il README è il contratto pubblico" }];
-    p.commands = [{ id: "p.wipe", pattern: "wipe-db\\s+--all\\b", tier: "R3", why: "cancella tutto" }];
+    p.rules = [{ id: "p.readme", glob: ["README.md"], tier: "R2", why: "il README è il contratto pubblico" }];
+    p.commands = [{ id: "p.wipe", pattern: "wipe-db\\s+--all\\b", tier: "R2", why: "cancella tutto" }];
     p.disable = [{ id: "core.decision", why: "nessuna decisione registrata" }];
-    p.instructionChecks = { r2Asks: [italian] };
     writeFileSync(join(project, ".harness", "policy.json"), JSON.stringify(p, null, 2));
     writeFileSync(
       join(project, ".harness", "cases.json"),
       JSON.stringify({
         cases: [
-          { rule: "p.readme", path: "README.md", added: ["x"], expect: "R3" },
+          { rule: "p.readme", path: "README.md", added: ["x"], expect: "R2" },
           { rule: "p.readme", path: "docs/guida.md", added: ["x"], expect: "R0" },
           { rule: "p.wipe", command: "wipe-db --all", expect: "deny" },
           { rule: "p.wipe", command: "wipe-db --dry-run", expect: "allow" },
         ],
       }),
     );
-    writeFileSync(join(project, "AGENTS.md"), `# Progetto\n\n- Il guard nega R3.\n- ${italian.innocent[0]}\n`);
+    writeFileSync(join(project, "AGENTS.md"), "# Progetto\n\n- Il guard nega R2.\n");
     writeFileSync(join(project, "README.md"), "x\n");
     sh(["init", "-q", "-b", "main"]);
     sh(["config", "user.email", "test@example.com"]);
@@ -1588,9 +1593,9 @@ describe("the self-tests run unchanged in an installed project", () => {
   const selfTests = (cwd) =>
     spawnSync("node", ["--test", "--test-reporter=dot", ".harness/test/harness.test.mjs"], { cwd, encoding: "utf8", env: nestedEnv });
 
-  it("applies the project's language: an Italian sentence that contradicts the guard fails the copy", { skip }, () => {
+  it("checks the project's own agent docs: a sentence that contradicts the guard fails the copy", { skip }, () => {
     const { project } = makeInstalled();
-    writeFileSync(join(project, "AGENTS.md"), "# Progetto\n\n- Chiedi prima dei comandi R2.\n");
+    writeFileSync(join(project, "AGENTS.md"), "# Project\n\n- Ask before R1 commands.\n");
     const res = selfTests(project);
     assert.notEqual(res.status, 0);
     assert.match(res.stdout, /AGENTS\.md:3/);

@@ -5,19 +5,19 @@
     {
       "id": "github.delete-or-release",
       "pattern": "gh\\s+(repo\\s+(delete|archive)|release\\s+(create|delete))\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "public or destructive GitHub action"
     },
     {
       "id": "github.make-public",
       "pattern": "gh\\s+repo\\s+(create\\b.*--public|edit\\b.*--visibility[ =]public)",
-      "tier": "R3",
+      "tier": "R2",
       "why": "makes code public"
     },
     {
       "id": "github.secret",
       "pattern": "gh\\s+(secret|variable)\\s+(set|delete)\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "changes live configuration or secrets, outside any PR"
     }

@@ -10,7 +10,7 @@
         "**/ledger/**",
         "**/pricing/**"
       ],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "money",
       "why": "money: errors reach customers' bills"
     },
@@ -19,7 +19,7 @@
       "glob": [
         "**/auth/**"
       ],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "who can access what",
       "why": "authentication or access control"
     },
@@ -30,7 +30,7 @@
         "**/api/v[0-9]*/**",
         "**/mcp/**"
       ],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "a public contract",
       "why": "public contract: clients may depend on it"
     },
@@ -39,7 +39,7 @@
       "glob": [
         "infra/**"
       ],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "infrastructure",
       "why": "infrastructure"
     }
@@ -75,7 +75,7 @@
       ],
       "pattern": "\\b(charge|refund|payout|withdraw|deposit|debit|credit|invoice|transfer)[A-Za-z_]*\\s*\\(|\\b(balance|credits|amount_cents|amountCents)\\s*(\\+|-)?=[^=]",
       "flags": "i",
-      "why": "may move money, and no rule rated it R2"
+      "why": "may move money, and no rule rated it R1"
     },
     {
       "id": "domain.hint-access",
@@ -107,7 +107,7 @@
       ],
       "pattern": "\\b(grant|revoke|authorize|setRole|set_role|isAdmin|is_admin|hasPermission|has_permission)[A-Za-z_]*\\s*(\\(|=[^=])|\\bGRANT\\s+\\w+\\s+ON\\b",
       "flags": "i",
-      "why": "may change who can access what, and no rule rated it R2"
+      "why": "may change who can access what, and no rule rated it R1"
     }
   ],
   "cases": [
@@ -117,7 +117,7 @@
       "added": [
         "export const total = 1;"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "domain.money",
@@ -133,7 +133,7 @@
       "added": [
         "export const ttl = 60;"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "domain.auth",
@@ -149,7 +149,7 @@
       "added": [
         "export const route = '/users';"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "domain.public-contract",
@@ -165,7 +165,7 @@
       "added": [
         "resource \"x\" \"y\" {}"
       ],
-      "expect": "R2"
+      "expect": "R1"
     },
     {
       "rule": "domain.infra",

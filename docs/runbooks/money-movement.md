@@ -1,11 +1,11 @@
 # Runbook: moving money
 
-Level R3. Refunds, manual credits or charges, payouts, prepaid purchases from a provider.
+Level R2. Refunds, manual credits or charges, payouts, prepaid purchases from a provider.
 
 ## Before (all must be true)
 
 - [ ] The amount, who receives or pays it, and the reason are written in a ticket or pull request.
-- [ ] The same steps were tried in the provider's test mode before running them for real.
+- [ ] The same steps were tried first in the provider's test mode.
 - [ ] For customer money: the record that balances it in your books is prepared (past records are never edited).
 - [ ] For prepaid purchases: the terms were read (refunds, expiry, resale) and the expected use justifies the amount.
 

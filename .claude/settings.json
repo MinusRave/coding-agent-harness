@@ -9,6 +9,14 @@
       "Bash(node .harness/harness.mjs check:*)",
       "Bash(node --test:*)"
     ],
+    "ask": [
+      "Edit(./.harness/**)",
+      "Edit(./.claude/settings.json)",
+      "Edit(./.claude/hooks/**)",
+      "Edit(./.codex/**)",
+      "Edit(./.github/workflows/**)",
+      "Edit(./lefthook.yml)"
+    ],
     "deny": [
       "Read(./**/.env)",
       "Read(./**/.env.*)",
@@ -24,7 +32,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.harness/harness.mjs\" guard",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]

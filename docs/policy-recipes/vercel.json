@@ -5,7 +5,7 @@
     {
       "id": "vercel.config",
       "glob": ["**/vercel.json", "**/vercel.ts"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "infrastructure",
       "why": "infrastructure: routing, functions and crons in production"
     }
@@ -14,20 +14,20 @@
     {
       "id": "vercel.destroy",
       "pattern": "vercel\\s+(remove|rm|project\\s+(rm|remove)|domains\\s+(rm|remove)|dns\\s+(rm|remove))\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "deletes live deployments, projects or domains"
     },
     {
       "id": "vercel.deploy-prod",
       "pattern": "vercel\\b.*(--prod\\b|\\bpromote\\b|\\brollback\\b)|vercel\\s+deploy\\b.*--target[ =]production",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "changes what production serves, outside any PR"
     },
     {
       "id": "vercel.env",
       "pattern": "vercel\\s+env\\s+(add|rm|remove|update)\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "changes live configuration or secrets, outside any PR"
     }
@@ -36,7 +36,7 @@
     "generatedDirs": [".vercel/output"]
   },
   "cases": [
-    { "rule": "vercel.config", "path": "vercel.json", "added": ["  \"crons\": []"], "expect": "R2" },
+    { "rule": "vercel.config", "path": "vercel.json", "added": ["  \"crons\": []"], "expect": "R1" },
     { "rule": "vercel.config", "path": "docs/vercel.md", "added": ["notes"], "expect": "R0" },
     { "rule": "vercel.destroy", "command": "vercel remove my-app --yes", "expect": "deny" },
     { "rule": "vercel.destroy", "command": "vercel ls", "expect": "allow" },

@@ -1,6 +1,6 @@
 # Runbooks
 
-Step-by-step instructions for R3 operations, the ones that cannot be undone. The agent prepares the change and the runbook; a person checks that everything listed under *Before* is true, and runs it. Adapt these to your project, and add one for each operation in it that cannot be undone.
+Steps for R2 operations, the ones that cannot be undone. The agent prepares the change and the runbook; a person checks that everything under *Before* is true, and runs it. Adapt these to your project, and add one for each operation in it that cannot be undone.
 
 | Runbook | When |
 |---|---|

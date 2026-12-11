@@ -1,6 +1,6 @@
 # Tech stack
 
-<!-- harness:fill — what the system is built with today. Update it in the same pull request that adds, removes or upgrades a tool, service or setting. -->
+<!-- harness:fill — what the system is built with today. Update it in the pull request that adds, removes or upgrades a tool, service or setting. -->
 
 ## Languages and tooling
 
@@ -28,4 +28,4 @@
 | Command | What it does |
 |---|---|
 | `node .harness/harness.mjs check` | every check (runs `check` from `.harness/policy.json`) |
-| `node .harness/harness.mjs classify --base origin/main` | how hard the changes on this branch are to undo (R0 to R3) |
+| `node .harness/harness.mjs classify --base origin/main` | how hard this branch's changes are to undo (R0 to R2) |

@@ -5,7 +5,7 @@
     {
       "id": "paas.config",
       "glob": ["**/fly.toml", "**/netlify.toml", "**/Procfile", "**/app.json", "**/render.yaml"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "infrastructure",
       "why": "infrastructure"
     }
@@ -14,27 +14,27 @@
     {
       "id": "paas.destroy",
       "pattern": "(fly|flyctl)\\s+(apps\\s+destroy|destroy|machines?\\s+(destroy|remove|rm)|volumes?\\s+(destroy|delete)|postgres\\s+destroy)\\b|heroku\\s+(apps:destroy|pg:reset|addons:destroy)\\b|netlify\\s+sites:delete\\b",
-      "tier": "R3",
+      "tier": "R2",
       "why": "deletes live apps, volumes or databases"
     },
     {
       "id": "paas.deploy",
       "pattern": "(fly|flyctl)\\s+deploy\\b|netlify\\s+deploy\\b.*--prod\\b|git\\s+push\\s+heroku\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "deploys directly to a live environment, outside any PR"
     },
     {
       "id": "paas.config-vars",
       "pattern": "(fly|flyctl)\\s+secrets\\s+(set|unset|import)\\b|heroku\\s+config:(set|unset)\\b|netlify\\s+env:(set|unset)\\b",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "changes live configuration or secrets, outside any PR"
     }
   ],
   "guard": {},
   "cases": [
-    { "rule": "paas.config", "path": "fly.toml", "added": ["  min_machines_running = 0"], "expect": "R2" },
+    { "rule": "paas.config", "path": "fly.toml", "added": ["  min_machines_running = 0"], "expect": "R1" },
     { "rule": "paas.config", "path": "docs/fly.md", "added": ["notes"], "expect": "R0" },
     { "rule": "paas.destroy", "command": "fly apps destroy my-app --yes", "expect": "deny" },
     { "rule": "paas.destroy", "command": "fly apps list", "expect": "allow" },

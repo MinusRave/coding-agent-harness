@@ -5,7 +5,7 @@
     {
       "id": "stripe.code",
       "glob": ["**/stripe/**", "**/*stripe*.ts", "**/*stripe*.js", "**/*stripe*.py", "**/*stripe*.rb", "**/*stripe*.go"],
-      "tier": "R2",
+      "tier": "R1",
       "motive": "money",
       "why": "money: errors reach customers' bills"
     }
@@ -14,20 +14,20 @@
     {
       "id": "stripe.money",
       "pattern": "stripe\\b.*\\b(refunds|charges|payouts|transfers|payment_intents|invoices|subscriptions|credit_notes)\\s+(create|confirm|capture|pay|cancel|void|finalize)\\b|stripe\\s+(post|delete)\\s+/?v1/(refunds|charges|payouts|transfers|payment_intents|invoices|subscriptions|credit_notes)\\b|stripe\\s+[\\w_]+\\s+delete\\b|stripe\\s+delete\\s+/",
-      "tier": "R3",
+      "tier": "R2",
       "why": "moves real money or changes what customers are billed"
     },
     {
       "id": "stripe.live-key",
       "pattern": "stripe\\b.*(--live\\b|--api-key[ =]\\S*live)",
-      "tier": "R2",
+      "tier": "R1",
       "ask": true,
       "why": "uses the live Stripe account"
     }
   ],
   "guard": {},
   "cases": [
-    { "rule": "stripe.code", "path": "src/lib/stripe/webhook.ts", "added": ["export const x = 1;"], "expect": "R2" },
+    { "rule": "stripe.code", "path": "src/lib/stripe/webhook.ts", "added": ["export const x = 1;"], "expect": "R1" },
     { "rule": "stripe.code", "path": "docs/stripe-setup.md", "added": ["notes"], "expect": "R0" },
     { "rule": "stripe.money", "command": "stripe refunds create --charge ch_123", "expect": "deny" },
     { "rule": "stripe.money", "command": "stripe refunds list --limit 3", "expect": "allow" },
