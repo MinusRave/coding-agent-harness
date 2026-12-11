@@ -1274,26 +1274,21 @@ function cmdDoctor(argv) {
     }
   }
 
-  // The process layer (living docs, findings) is skipped where the project installed only the safety layer.
-  if (policy.process === false) {
-    results.push({ note: true, what: "process: false. Only the safety layer is checked (guard, risk tier, CI, hooks)" });
+  const findingsPath = join(root, "docs", "quality", "FINDINGS.md");
+  if (existsSync(findingsPath)) {
+    const { due } = findingsStatus(readFileSync(findingsPath, "utf8"), policy.findings?.promoteAfter ?? 1);
+    for (const d of due) add(false, `finding category \`${d.category}\` has an automatic defense (seen ${d.count} time(s))`, "add the lowest check that can stop it: a type, lint rule, test or hook. If none can, list it under Promoted with Defense `none` and why (docs/IMPROVING.md)");
+    if (due.length === 0) add(true, "no finding category is waiting to be promoted");
   } else {
-    const findingsPath = join(root, "docs", "quality", "FINDINGS.md");
-    if (existsSync(findingsPath)) {
-      const { due } = findingsStatus(readFileSync(findingsPath, "utf8"), policy.findings?.promoteAfter ?? 1);
-      for (const d of due) add(false, `finding category \`${d.category}\` has an automatic defense (seen ${d.count} time(s))`, "add the lowest check that can stop it: a type, lint rule, test or hook. If none can, list it under Promoted with Defense `none` and why (docs/IMPROVING.md)");
-      if (due.length === 0) add(true, "no finding category is waiting to be promoted");
-    } else {
-      add(false, "docs/quality/FINDINGS.md exists", "create it from the template");
-    }
-
-    const placeholders = [];
-    for (const f of ["AGENTS.md", "docs/STATUS.md", "docs/ARCHITECTURE.md", "docs/TECH_STACK.md"]) {
-      const p = join(root, f);
-      if (existsSync(p) && /harness:fill|<Project name>|YYYY-MM-DD/.test(readFileSync(p, "utf8"))) placeholders.push(f);
-    }
-    add(placeholders.length === 0, "living docs filled in", `placeholders left in ${placeholders.join(", ")}`);
+    add(false, "docs/quality/FINDINGS.md exists", "create it from the template");
   }
+
+  const placeholders = [];
+  for (const f of ["AGENTS.md", "docs/STATUS.md", "docs/ARCHITECTURE.md", "docs/TECH_STACK.md"]) {
+    const p = join(root, f);
+    if (existsSync(p) && /harness:fill|<Project name>|YYYY-MM-DD/.test(readFileSync(p, "utf8"))) placeholders.push(f);
+  }
+  add(placeholders.length === 0, "living docs filled in", `placeholders left in ${placeholders.join(", ")}`);
 
   // Hooks live in the shared git directory, so a worktree has them too.
   const hook = join(gitCommonDir(root) ?? join(root, ".git"), "hooks", "pre-commit");

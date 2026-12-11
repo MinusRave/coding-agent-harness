@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The harness installs whole: the way of working is based on risk like the protections, so the "safety layer only" choice and the `process` policy key are gone. A policy that still sets `process` keeps working; the key is ignored.
+
 ## 0.12.0
 
 - Three levels instead of four: R0 is what a revert or a little work undoes (the old R0 and R1), R1 is hard to undo (the old R2), R2 cannot be undone (the old R3). `guard.r2` is now `guard.r1`. A policy at `"version": 2` (and its cases) is read on the new scale until the project renumbers it and sets `"version": 3`; in a version-3 policy the old names are refused. Rules that only marked the old R1 are gone: `core.action-bump` and the recipes' dependency and `db.migration` rules.

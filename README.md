@@ -48,15 +48,15 @@ Open your coding agent (Claude Code or Codex) in a project, new or existing, and
 
 > Install coding-agent-harness from https://github.com/MinusRave/coding-agent-harness into this project.
 
-The agent follows [docs/INSTALL.md](docs/INSTALL.md). It asks whether you want only the safety layer or the way of working too, copies the files without overwriting yours, then asks a few plain questions: whether anyone uses the product yet, the command that checks your project, and what in it can't be undone.
+The agent follows [docs/INSTALL.md](docs/INSTALL.md). It copies the files without overwriting yours, then asks a few plain questions: whether anyone uses the product yet, the command that checks your project, and what in it can't be undone.
 
 Later, say "update coding-agent-harness". You need git, Node 20 or later, and a GitHub repository with the `gh` command; the main branch is assumed to be called `main` or `master`.
 
-## 🧱 Two layers
+## 🧱 What you get
 
-🔒 **The safety layer** works alone. A guard checks every command before the agent runs it. The checks on every pull request (CI, run by GitHub) compute its level and stop what is missing. Git hooks run the same checks before each commit and push. Runbooks give step-by-step instructions for what can't be undone, and Claude Code can run in a sandbox if you want it. Your project's rules are written by the agent from tested recipes (Node, Python, Go, Rust, Ruby, SQL databases, Railway, Vercel, Fly, Netlify, Heroku, infrastructure as code, Stripe, GitHub), and every rule's examples are checked on every run.
+🔒 **Protections that work by themselves.** A guard checks every command before the agent runs it. GitHub checks every pull request: it computes the level and stops one that lacks what the level asks for. Git hooks run the same checks before each commit and push. Runbooks give step-by-step instructions for what can't be undone, and Claude Code can run in a sandbox if you want. At setup the agent writes your project's rules from tested recipes (Node, Python, Go, Rust, Ruby, SQL databases, Railway, Vercel, Fly, Netlify, Heroku, infrastructure as code, Stripe, GitHub), and every rule's examples are checked on every run.
 
-🛠️ **The way of working** is optional: one short page the agent always reads (under 500 words: what the checks do and what they cannot see), docs that say how the system is now, records only for choices that are hard to change later, a log that turns each mistake into a check, a periodic review that removes what never fired, and rules for how the agent writes and talks to you. Four skills and a reviewer agent, which the agent picks by itself.
+🛠️ **A way of working based on risk.** One short page the agent always reads (under 500 words). Docs on how the system is now, records for choices that are hard to change later, a log that turns each mistake into a check, and a periodic review that removes what never fired. Four skills and a reviewer agent, which the agent picks by itself.
 
 🌱 **Before launch**, the agent merges R1 work itself once the checks pass; after the first real user it waits for you: the guard asks you before it merges a pull request that needs you. Changes to the harness itself always wait for you, so an agent can't loosen its own guard.
 

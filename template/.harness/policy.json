@@ -5,8 +5,6 @@
   "check": "echo 'Set \"check\" in .harness/policy.json to the command that runs all your checks (format, lint, types, tests, build).' && exit 1",
   "$specs": "Optional: the link to a spec kept outside the repository. The agent reads it there and never copies it in.",
   "specs": "",
-  "$process": "false installs only the safety layer (guard, risk tier, CI, hooks): doctor skips the docs and findings, the agent skips the process skills.",
-  "process": true,
   "findings": {
     "promoteAfter": 1
   },
