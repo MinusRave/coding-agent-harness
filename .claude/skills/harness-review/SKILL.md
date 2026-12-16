@@ -21,8 +21,8 @@ How the harness improves is in `docs/IMPROVING.md`.
 
 - Add a defense for what is due (`promote-finding`). Narrow rules that fire by mistake, fix rules that never fire, add rules for what got through.
 - Close gaps between the local checks and the pull request checks.
-- Remove what now costs more than it protects: a rule, instruction or step, never a protected rule. Never firing alone does not decide it; a guard against a rare, costly mistake can stay. Removing nothing is a valid result. Say in the pull request what each removal was for. It comes back only if a finding shows it would have stopped something.
+- Remove what costs more than it protects (`docs/IMPROVING.md`), never a protected rule. Say in the pull request what each removal was for.
 
 ## Deliver
 
-One pull request (`harness/review-YYYY-MM-DD`) with the changes and a short plain report: the numbers before and after, and what was left alone on purpose. It is R1: the person approves.
+One pull request (`harness/review-YYYY-MM-DD`) with the changes and a short plain report: the numbers before and after, and what was considered for removal and why it stayed. It is R1: the person approves.
