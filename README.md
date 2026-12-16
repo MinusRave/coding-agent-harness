@@ -5,9 +5,9 @@
 
 > **As coding models get better, should our harnesses get simpler?**
 
-I built this project to explore that question. I'm comfortable leaving the coding to an agent. I want to spend more time thinking through the solution. If I give the agent a mistaken requirement, it can put the same mistake in the implementation and the test.
+This project is a harness for Claude Code and Codex: it checks what the agent runs and merges, with care in proportion to how hard a mistake would be to undo. I built it to explore the question above. I'm happy to leave the coding to an agent and spend my time thinking through the solution: if I give the agent a mistaken requirement, it can put the same mistake in the implementation and the test.
 
-I use the cost of undoing a mistake to decide when I need to step in. That leaves me room to try a different design this afternoon if this morning's experiment changes my mind. So the harness asks the agent for one thing: plan every request by risk. The model, the code and how to organise the work are the agent's choice. Most changes can be undone with a revert and go ahead. The few that can't stop for you.
+I use the cost of undoing a mistake to decide when I need to step in. Most changes are cheap to undo, which leaves me room to try a different design this afternoon if this morning's experiment changes my mind. So the harness asks the agent for one thing: plan every request by risk, with what is hard to undo small, separate and last. The model, the code and how to organize the work are the agent's choice.
 
 ```
 agent> git push --force origin main
@@ -26,7 +26,7 @@ agent> a migration that drops a column   R2: the agent prepares it, you run it
 
 When a request touches something R1 or R2, the agent tells you once, at the start, which pieces will need you, and gives each its own small pull request; the checks stop one that mixes two. The details are in [docs/RISK.md](docs/RISK.md).
 
-The level is computed from the changes in every pull request and from each command before it runs, by a 1,500-line Node script with no dependencies. 📦 The model doesn't set the level: the script does, with the rules of the branch the work goes into. It stops what it recognises; the limits are below. Out of the box it knows only what is the same everywhere: git history, the git hooks, secrets and its own files. Where your migrations live, which code moves money, what your deploy command is: at setup the agent asks you, reads the code, and writes those rules, each with an example where it fires and one where it stays quiet.
+The level is computed from the changes in every pull request and from each command before it runs, by a 1,500-line Node script with no dependencies. 📦 The model doesn't set the level: the script does. For a pull request it uses the rules of the branch the work goes into, so an agent can't lower the level of its own change. It stops only what it recognizes; the limits are below. Out of the box it knows only what is the same everywhere: git history, the git hooks, secrets and its own files. At setup the agent asks you about the rest (migrations, money code, the deploy command), reads the code and writes those rules, each with an example where it fires and one where it stays quiet.
 
 ## 🚀 Quick start
 
@@ -40,9 +40,9 @@ Later, say "update coding-agent-harness". You need git, Node 20 or later, and a 
 
 ## 🧭 Where this is going
 
-I used this harness to build the chat assistant for [Roomfits](https://roomfits.com/lab/agent). In one case I decided that a bedroom without a wardrobe should fail the evaluation. What if the couple already has a walk-in closet next door? That's the kind of decision I want time to revisit. Those evaluations test the assistant; they say little about the harness.
+I used this harness to build the chat assistant for [Roomfits](https://roomfits.com/lab/agent). In one case I decided that a bedroom without a wardrobe should fail the assistant's test cases. What if the couple already has a walk-in closet next door? That's the kind of decision I want time to revisit. Those cases test the assistant; they say little about the harness.
 
-I still merge risky changes myself on live projects. Eventually I'd like every merge to be automatic. In principle I'd also delegate deployment, monitoring and recovery. Today the harness does none of these, and commands that can't be undone stay with you. It has seen limited use so far, and I don't yet know how it compares with other approaches.
+Today the agent merges only what a change's level allows (below); the rest waits for me, and so do commands that can't be undone. The harness doesn't deploy, monitor or recover. Eventually I'd like every merge to be automatic, and to delegate deployment, monitoring and recovery too. It has seen limited use, and I don't yet know how it compares with other approaches.
 
 This isn't meant to be the last harness. It is small enough to read in an evening and disagree with.
 
@@ -69,11 +69,11 @@ You don't run anything: you talk to your agent, and the harness works by itself.
 
 ## ⚠️ Limits
 
-The guard reads the text of a command. It understands chained commands, quotes, `sh -c`, `eval` and nested commands, but a script file, `python -c`, an alias or a deliberately disguised command can get past it. The sandbox and the pull request checks are the next barriers.
+The guard reads the text of a command. It understands chained commands, quotes, `sh -c`, `eval` and nested commands, but a script file, `python -c`, an alias or a deliberately disguised command can get past it. The sandbox and the pull request checks are the next barriers. The guard reads its rules from the working copy, so an agent that edits them changes what it checks until the pull request is judged with the rules of `main`. Claude Code asks you before such an edit; Codex doesn't.
 
 Rules match file paths and text, so they can fire by mistake or miss something, and code or a service no rule covers is unprotected: a project that skips setup gets only the git, secret and harness rules. A miss is recorded as a finding and the rule gets fixed.
 
-Your approval is the merge. GitHub's branch protection makes that hard to get around; it is free on public repositories, while private ones need a paid plan. For R2, the guard refuses every such command it recognises; the first paragraph says what it can miss.
+Your approval is the merge. GitHub's branch protection makes that hard to get around; it is free on public repositories, while private ones need a paid plan. For R2, the guard refuses every such command it recognizes; the guard's limit above says what it can miss.
 
 A pull request can edit the workflow that checks it, but it is judged with the rules and code of the branch it goes into, so it shows up as "changes the harness" to whoever merges.
 
