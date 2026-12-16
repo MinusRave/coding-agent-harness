@@ -56,7 +56,7 @@ Later, say "update coding-agent-harness". You need git, Node 20 or later, and a 
 
 🔒 **Protections that work by themselves.** A guard checks every command before the agent runs it. GitHub checks every pull request: it computes the level and stops one that lacks what the level asks for. Git hooks run the same checks before each commit and push. Runbooks give step-by-step instructions for what can't be undone, and Claude Code can run in a sandbox if you want. At setup the agent writes your project's rules from tested recipes (Node, Python, Go, Rust, Ruby, SQL databases, Railway, Vercel, Fly, Netlify, Heroku, infrastructure as code, Stripe, GitHub), and every rule's examples are checked on every run.
 
-🛠️ **A way of working based on risk.** One short page the agent always reads (under 500 words). Docs on how the system is now, records for choices that are hard to change later, a log that turns each mistake into a check, and a periodic review that removes what never fired. Four skills and a reviewer agent, which the agent picks by itself.
+🛠️ **A way of working based on risk.** One short page the agent always reads (under 500 words). Docs on how the system is now, records for choices that are hard to change later, a log that turns each mistake into a check, and a periodic review that removes what is not worth keeping. Four skills and a reviewer agent, which the agent picks by itself.
 
 🌱 **Before launch**, the agent merges R1 work itself once the checks pass; after the first real user it waits for you: the guard asks you before it merges a pull request that needs you. Changes to the harness itself always wait for you, so an agent can't loosen its own guard.
 

@@ -1,6 +1,6 @@
 ---
 name: harness-review
-description: Periodic review of the harness — repeated mistakes, check health, rules that never fire or fire too often, stale docs, instructions a newer model no longer needs — ending in one pull request that tightens what failed and removes one thing that never fired. Use every few weeks or so many merged pull requests, after an incident, or when the user asks how the process is working.
+description: Periodic review of the harness — repeated mistakes, check health, rules that never fire or fire too often, stale docs, instructions a newer model no longer needs — ending in one pull request that tightens what failed and removes what is not worth keeping. Use every few weeks or so many merged pull requests, after an incident, or when the user asks how the process is working.
 ---
 
 # Harness review
@@ -21,7 +21,7 @@ How the harness improves is in `docs/IMPROVING.md`.
 
 - Add a defense for what is due (`promote-finding`). Narrow rules that fire by mistake, fix rules that never fire, add rules for what got through.
 - Close gaps between the local checks and the pull request checks.
-- Remove one thing: a rule, instruction or step that never fired since the last review, never a protected rule. Say in the pull request what it was for. It comes back only if a finding shows it would have stopped something.
+- Remove what now costs more than it protects: a rule, instruction or step, never a protected rule. Never firing alone does not decide it; a guard against a rare, costly mistake can stay. Removing nothing is a valid result. Say in the pull request what each removal was for. It comes back only if a finding shows it would have stopped something.
 
 ## Deliver
 
