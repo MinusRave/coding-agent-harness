@@ -3,9 +3,11 @@
 [![CI](https://github.com/MinusRave/coding-agent-harness/actions/workflows/harness.yml/badge.svg)](https://github.com/MinusRave/coding-agent-harness/actions/workflows/harness.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **A risk-based coding agent harness for frontier models.**
+> **As coding models get better, should our harnesses get simpler?**
 
-Coding agents get better every few months; the rules written to steer them don't. So the harness asks the agent for one thing: plan every request by risk, so what is hard to undo comes small, separate and last. The model, the code, whether to run agents in parallel: the agent decides. The harness checks the result in proportion to what a mistake would cost. Most changes can be undone with a revert and go ahead. The few that can't stop for you.
+I built this project to explore that question. I'm comfortable leaving the coding to an agent. I want to spend more time thinking through the solution. If I give the agent a mistaken requirement, it can put the same mistake in the implementation and the test.
+
+I use the cost of undoing a mistake to decide when I need to step in. That leaves me room to try a different design this afternoon if this morning's experiment changes my mind. So the harness asks the agent for one thing: plan every request by risk. The model, the code and how to organise the work are the agent's choice. Most changes can be undone with a revert and go ahead. The few that can't stop for you.
 
 ```
 agent> git push --force origin main
@@ -24,23 +26,7 @@ agent> a migration that drops a column   R2: the agent prepares it, you run it
 
 When a request touches something R1 or R2, the agent tells you once, at the start, which pieces will need you, and gives each its own small pull request; the checks stop one that mixes two. The details are in [docs/RISK.md](docs/RISK.md).
 
-The level is computed from the changes in every pull request and from each command before it runs, by a 1,500-line Node script with no dependencies. 📦 The agent can't overrule it. Out of the box it knows only what is the same everywhere: git history, the git hooks, secrets and its own files. Where your migrations live, which code moves money, what your deploy command is: at setup the agent asks you, reads the code, and writes those rules, each with an example where it fires and one where it stays quiet.
-
-## 💡 What I believe
-
-🧭 **Risk is the compass.** For every change I ask: if it turns out wrong, what does it cost to go back? Rewriting code is cheap; undoing what it did to data, money or the people using the product can cost a great deal. The answer sets how much care the work gets, how strict the checks are, how the work is split, and when a person has to say yes.
-
-⚡ **Quality and speed go together.** Code that is well written, secure and reliable is what lets you go fast again tomorrow. Productivity is a balance between speed, quality and cost, judged by whoever knows the business.
-
-🚀 **Always ready for production.** Every step leaves the product in a state that could ship. Work moves in small increments that each stand on their own, and what is safe goes ahead without waiting for anyone.
-
-🔁 **Every mistake happens once.** A mistake is information. When something gets through, I ask where it could have been stopped earlier and put an automatic check there, as early as possible: a type, then a lint rule, then a test, then a hook. A check that no longer earns its place is removed. The harness tightens where the project goes wrong and loosens where it doesn't, so it learns from the project it runs in.
-
-🔍 **Trust the model, verify the result.** Models improve faster than any rule written for them, so I leave the work to them, within the compass of risk. What I guarantee is that the result was checked, with care in proportion to what is at stake.
-
-🧑‍💻 **Developers work as they always have.** A system you have to study is a system you will skip. You talk to your agent as usual, you are called only when it matters, and you understand at once why. Quality and safety arrive almost without you noticing.
-
-This isn't meant to be the last harness. It is small enough to read in an evening and disagree with.
+The level is computed from the changes in every pull request and from each command before it runs, by a 1,500-line Node script with no dependencies. 📦 The model doesn't set the level: the script does, with the rules of the branch the work goes into. It stops what it recognises; the limits are below. Out of the box it knows only what is the same everywhere: git history, the git hooks, secrets and its own files. Where your migrations live, which code moves money, what your deploy command is: at setup the agent asks you, reads the code, and writes those rules, each with an example where it fires and one where it stays quiet.
 
 ## 🚀 Quick start
 
@@ -51,6 +37,14 @@ Open your coding agent (Claude Code or Codex) in a project, new or existing, and
 The agent follows [docs/INSTALL.md](docs/INSTALL.md). It copies the files without overwriting yours, then asks a few plain questions: whether anyone uses the product yet, the command that checks your project, and what in it can't be undone.
 
 Later, say "update coding-agent-harness". You need git, Node 20 or later, and a GitHub repository with the `gh` command; the main branch is assumed to be called `main` or `master`.
+
+## 🧭 Where this is going
+
+I used this harness to build the chat assistant for [Roomfits](https://roomfits.com/lab/agent). In one case I decided that a bedroom without a wardrobe should fail the evaluation. What if the couple already has a walk-in closet next door? That's the kind of decision I want time to revisit. Those evaluations test the assistant; they say little about the harness.
+
+I still merge risky changes myself on live projects. Eventually I'd like every merge to be automatic. In principle I'd also delegate deployment, monitoring and recovery. Today the harness does none of these, and commands that can't be undone stay with you. It has seen limited use so far, and I don't yet know how it compares with other approaches.
+
+This isn't meant to be the last harness. It is small enough to read in an evening and disagree with.
 
 ## 🧱 What you get
 
@@ -79,11 +73,11 @@ The guard reads the text of a command. It understands chained commands, quotes, 
 
 Rules match file paths and text, so they can fire by mistake or miss something, and code or a service no rule covers is unprotected: a project that skips setup gets only the git, secret and harness rules. A miss is recorded as a finding and the rule gets fixed.
 
-Your approval is the merge. GitHub's branch protection makes that hard to get around; it is free on public repositories, while private ones need a paid plan. For R2 the guarantee is that the agent never runs the command.
+Your approval is the merge. GitHub's branch protection makes that hard to get around; it is free on public repositories, while private ones need a paid plan. For R2, the guard refuses every such command it recognises; the first paragraph says what it can miss.
 
 A pull request can edit the workflow that checks it, but it is judged with the rules and code of the branch it goes into, so it shows up as "changes the harness" to whoever merges.
 
-Some promises are only written down, such as that a backup was tested before a runbook ran. `doctor.checks` in the policy turns your own into checks.
+The pull request check reads the description, so some promises are only written down: that a rollback plan would work, or that a backup was tested before a runbook ran. Only a rehearsal shows that recovery works. `doctor.checks` in the policy turns your own promises into checks.
 
 ## 🤝 Contributing
 
