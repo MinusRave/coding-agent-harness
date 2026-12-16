@@ -26,7 +26,7 @@ Every few weeks, or every so many merged pull requests, the `harness-review` ski
 - new defenses for what came back;
 - narrower rules where the guard interrupted too often;
 - docs brought back in line with the code;
-- one removal: a rule, step or instruction that never fired, or that a newer model no longer needs. It comes back if a finding shows it would have stopped something. Protected rules are never removed.
+- removals where a rule, step or instruction now costs more than it protects: in interruptions, words read on every task, upkeep. One a newer model no longer needs is a typical case. A rule is not removed just because it never fired: a guard against a rare, costly mistake can be worth keeping, and a review may remove nothing. Protected rules are never removed. What is removed comes back if a finding shows it would have stopped something.
 
 Numbers to compare between reviews: problems found after merge, by level; categories that came back; the guard's questions and refusals per 30 days; failures the checks caught that passed locally; cost per merged pull request, when telemetry is on (`docs/AGENT_RUNTIMES.md`).
 

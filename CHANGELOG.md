@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The harness installs whole: the way of working is based on risk like the protections, so the "safety layer only" choice and the `process` policy key are gone. A policy that still sets `process` keeps working; the key is ignored.
+- The periodic review removes what costs more than it protects, with no quota of one removal per review. A rule is not removed just because it never fired, and a review may remove nothing.
 
 ## 0.12.0
 
